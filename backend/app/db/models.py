@@ -6,6 +6,7 @@ Alembic's env.py imports this module; a model missing from this list is invisibl
 
 from app.modules.auth.models import OAuthIdentity, RefreshSession
 from app.modules.conversations.models import Conversation, Message
+from app.modules.finance.models import Expense
 from app.modules.users.models import User
 
-__all__ = ["Conversation", "Message", "OAuthIdentity", "RefreshSession", "User"]
+__all__ = ["Conversation", "Expense", "Message", "OAuthIdentity", "RefreshSession", "User"]

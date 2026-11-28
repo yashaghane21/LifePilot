@@ -1,12 +1,14 @@
 // Real backend calls for the assistant (Phase 3.2, streaming 3.3).
 import { apiFetch, apiStream } from './http'
 import { readSse } from './sse'
-import type { ChatRequest, ChatResponse, ConversationDetail, ConversationSummary } from './types'
+import type { ChatRequest, ChatResponse, ConversationDetail, ConversationSummary, ToolTraceEntry } from './types'
 
-/** Events of POST /chat/stream, in order: start, delta…, then done or error. */
+/** Events of POST /chat/stream: start, then deltas and tool events, then done or error. */
 export type ChatStreamEvent =
   | { type: 'start'; conversation_id: string; title: string }
   | { type: 'delta'; text: string }
+  | { type: 'tool_start'; call_id: string; tool: string; label: string }
+  | ({ type: 'tool_result'; call_id: string } & ToolTraceEntry)
   | ({ type: 'done' } & ChatResponse)
   | { type: 'error'; code: string; message: string; request_id: string | null }
 

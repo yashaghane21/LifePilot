@@ -73,10 +73,11 @@ class FakeProvider:
         messages: Sequence[ChatMessage],
         *,
         model: str | None = None,
+        tools: Sequence[ToolSpec] = (),
         max_output_tokens: int = 4096,
     ) -> AsyncIterator[StreamEvent]:
         """The same reply complete() would give, delivered word by word."""
-        result = await self.complete(messages, model=model, max_output_tokens=max_output_tokens)
+        result = await self.complete(messages, model=model, tools=tools, max_output_tokens=max_output_tokens)
         for word in re.findall(r"\S+\s*", result.content or ""):
             yield TextDelta(word)
         yield StreamDone(result)

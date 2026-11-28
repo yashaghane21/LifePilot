@@ -5,6 +5,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -38,6 +39,8 @@ class AssistantReply:
     cost_usd: Decimal | None
     latency_ms: int | None
     finish_reason: str
+    # Tools used for this reply and their verified results; None when no tool ran.
+    tool_trace: list[dict[str, Any]] | None = None
 
 
 def title_from_message(text: str) -> str:
@@ -122,6 +125,7 @@ async def record_turn(
         cost_usd=reply.cost_usd,
         latency_ms=reply.latency_ms,
         finish_reason=reply.finish_reason,
+        tool_trace=reply.tool_trace,
     )
     db.add_all([user_message, assistant_message])
     try:

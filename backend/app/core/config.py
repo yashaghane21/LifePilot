@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     llm_max_retries: int = Field(default=2, ge=0, le=5)
     openrouter_api_key: SecretStr | None = None
 
+    # Applied by code (never guessed by the model) when a message doesn't state a currency.
+    # Becomes a per-user setting once user preferences exist.
+    default_currency: str = Field(default="INR", pattern=r"^[A-Z]{3}$")
+
     # Where the browser is sent after Google sign-in (the web app's origin, no trailing slash).
     web_app_url: str = "http://localhost:5173"
 

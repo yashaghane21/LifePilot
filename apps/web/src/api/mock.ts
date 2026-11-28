@@ -1,5 +1,5 @@
 // Sample data matching the approved UI mockup. Replaced by real API calls phase by phase.
-import type { DashboardSummary, FinanceMonth } from './types'
+import type { DashboardSummary } from './types'
 
 export const mockDashboard: DashboardSummary = {
   date: '2026-11-14',
@@ -34,39 +34,4 @@ export const mockDashboard: DashboardSummary = {
     { category: 'Shopping', spent: '3990.00', limit: '3500.00' },
     { category: 'Transport', spent: '2140.00', limit: '3000.00' },
   ],
-}
-
-export const mockFinanceMonth: FinanceMonth = {
-  month: '2026-11',
-  spent: '14230.00',
-  transaction_count: 71,
-  income: '40000.00',
-  income_note: 'Stipend · 1 Nov',
-  net: '25770.00',
-  owed_to_me: '1200.00',
-  by_category: [
-    { category: 'Food', amount: '4860.00' },
-    { category: 'Shopping', amount: '3990.00' },
-    { category: 'Bills', amount: '2600.00' },
-    { category: 'Transport', amount: '2140.00' },
-    { category: 'Other', amount: '640.00' },
-  ],
-  budgets: mockDashboard.budgets,
-  borrowings: [
-    { id: 'b1', person: 'Rutu', direction: 'owed_to_me', total: '1200.00', entries: [{ amount: '700.00', on: '2026-11-03' }, { amount: '500.00', on: '2026-11-13' }] },
-    { id: 'b2', person: 'Aman', direction: 'i_owe', total: '300.00', entries: [{ amount: '300.00', on: '2026-11-06' }] },
-  ],
-  week: {
-    start: '2026-11-09',
-    end: '2026-11-14',
-    total: '3480.00',
-    transactions: [
-      { id: 'x1', date: '2026-11-14', description: 'Cafe Madras', category: 'Food', source: 'chat', amount: '250.00' },
-      { id: 'x2', date: '2026-11-13', description: 'Metro card recharge', category: 'Transport', source: 'chat', amount: '500.00' },
-      { id: 'x3', date: '2026-11-12', description: 'Groceries, DMart', category: 'Food', source: 'chat', amount: '1120.00' },
-      { id: 'x4', date: '2026-11-11', description: 'Auto to college', category: 'Transport', source: 'chat', amount: '420.00' },
-      { id: 'x5', date: '2026-11-10', description: 'Lunch with Rutu', category: 'Food', source: 'chat', amount: '480.00' },
-      { id: 'x6', date: '2026-11-09', description: 'Notebooks and pens', category: 'Shopping', source: 'manual', amount: '710.00' },
-    ],
-  },
 }

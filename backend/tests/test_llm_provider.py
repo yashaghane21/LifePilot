@@ -130,6 +130,15 @@ class TestRequest:
             "type": "json_schema",
             "json_schema": {"name": "expense", "strict": True, "schema": schema},
         }
+        # Only hosts that actually support structured output may serve this request.
+        assert server.body()["provider"] == {"require_parameters": True}
+
+    async def test_plain_requests_do_not_restrict_hosts(self) -> None:
+        server = Scripted(httpx.Response(200, json=completion()))
+
+        await make_provider(server).complete(MESSAGES)
+
+        assert "provider" not in server.body()
 
 
 class TestResponse:
@@ -361,3 +370,34 @@ class TestStream:
         texts = [e.text async for e in fake.stream(MESSAGES) if isinstance(e, TextDelta)]
 
         assert texts == ["one ", "two ", "three"]
+
+
+class TestStreamToolCalls:
+    async def test_fragmented_tool_calls_are_reassembled(self) -> None:
+        server = Scripted(
+            streaming(
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_a", "type": "function", "function": {"name": "log_expense", "arguments": ""}}]}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": '{"amo'}}]}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'unt": "250"}'}}]}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 1, "id": "call_b", "function": {"name": "find_expenses", "arguments": "{}"}}]}}]},
+                {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+            )
+        )
+        tool = ToolSpec("log_expense", "Record an expense", {"type": "object"})
+
+        texts: list[str] = []
+        result = None
+        async for event in make_provider(server).stream(MESSAGES, tools=[tool]):
+            if isinstance(event, TextDelta):
+                texts.append(event.text)
+            else:
+                result = event.result
+
+        assert texts == []
+        assert result is not None and result.finish_reason == "tool_calls"
+        assert result.tool_calls == (
+            ToolCall("call_a", "log_expense", '{"amount": "250"}'),
+            ToolCall("call_b", "find_expenses", "{}"),
+        )
+        assert server.body()["tools"][0]["function"]["name"] == "log_expense"
+        assert server.body()["provider"] == {"require_parameters": True}

@@ -88,37 +88,46 @@ export interface DashboardSummary {
   budgets: Budget[]
 }
 
-export interface Transaction {
+/** An expense as stored. GET /api/v1/expenses and inside the finance summary. */
+export interface Expense {
   id: string
-  date: IsoDate
-  description: string
-  category: string
-  source: EntrySource
   amount: Money
+  currency: string
+  category: string
+  merchant: string | null
+  description: string | null
+  spent_on: IsoDate
+  source: EntrySource
+  created_at: IsoDateTime
 }
 
-export interface Borrowing {
-  id: string
-  person: string
-  direction: 'owed_to_me' | 'i_owe'
+export interface CategoryTotal {
+  category: string
+  amount: Money
+  count: number
+}
+
+export interface CurrencyTotal {
+  currency: string
   total: Money
-  entries: { amount: Money; on: IsoDate }[]
+  count: number
 }
 
-export interface FinanceMonth {
-  /** "YYYY-MM" */
-  month: string
+/** GET /api/v1/finance/summary?from=&to= — every sum computed by the database. */
+export interface SpendingSummary {
+  start: IsoDate
+  end: IsoDate
+  /** The main currency; `spent`, `count` and `by_category` are in this currency only. */
+  currency: string
   spent: Money
-  transaction_count: number
-  income: Money
-  income_note: string
-  /** income − spent, computed by the backend with exact decimals. */
-  net: Money
-  owed_to_me: Money
-  by_category: CategoryAmount[]
-  budgets: Budget[]
-  borrowings: Borrowing[]
-  week: { start: IsoDate; end: IsoDate; total: Money; transactions: Transaction[] }
+  count: number
+  by_category: CategoryTotal[]
+  /** Spending in other currencies, never converted or added to `spent`. */
+  other_currencies: CurrencyTotal[]
+  /** Newest first, all currencies, at most `transactions_limit`. */
+  transactions: Expense[]
+  transactions_total: number
+  transactions_limit: number
 }
 
 /** GET /api/v1/conversations (newest activity first) */
@@ -143,6 +152,17 @@ export interface StoredMessage {
   latency_ms: number | null
   /** 'stop' | 'length' | ... ('length' means the reply was cut off). */
   finish_reason: string | null
+  /** Actions taken for this reply, shown as cards. */
+  tool_trace: ToolTraceEntry[] | null
+}
+
+/** One tool the assistant used, with its verified result. */
+export interface ToolTraceEntry {
+  tool: string
+  ok: boolean
+  title: string
+  fields: { label: string; value: string }[]
+  record_ref: string | null
 }
 
 /** GET /api/v1/conversations/{id} */

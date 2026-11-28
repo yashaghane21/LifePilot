@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, field_serializer
 
@@ -30,6 +30,8 @@ class MessageRead(BaseModel):
     cost_usd: Decimal | None = None
     latency_ms: int | None = None
     finish_reason: str | None = None
+    # Actions taken for this reply: [{tool, ok, title, fields: [{label, value}], record_ref}].
+    tool_trace: list[dict[str, Any]] | None = None
 
     @field_serializer("cost_usd")
     def _fixed_point(self, value: Decimal | None) -> str | None:

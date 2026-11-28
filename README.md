@@ -54,8 +54,9 @@ python -m app.ai.cli --model anthropic/claude-haiku-5.5 "..."   # any OpenRouter
 
 ## Web app (apps/web)
 
-Vite + React + TypeScript + Tailwind. Sign-in and the Assistant (chat history, real model
-replies) use the real backend; the dashboard and finance screens still show sample data from
+Vite + React + TypeScript + Tailwind. Sign-in, the Assistant (chat history, real model replies,
+tool cards) and the Finance page (real expenses, month by month) use the real backend. On the
+Dashboard only the "Spent this week" card is live; its other cards still show sample data from
 `src/api/mock.ts`.
 
 Start the backend first (`uvicorn app.main:app --reload` in `backend/`), then:
@@ -82,10 +83,22 @@ Tests run with `APP_ENV=test` against `TEST_DATABASE_URL` (a separate Neon branc
 run drops and rebuilds that database from migrations, and the app refuses to start in test mode
 if `TEST_DATABASE_URL` is missing or points at the main database.
 
+### Evals (real model, costs tokens)
+
+```powershell
+cd backend
+python -m evals.expense_extraction                                  # model from LLM_MODEL
+python -m evals.expense_extraction --model anthropic/claude-haiku-5.5
+```
+
+Scores labelled cases in `evals/expense_extraction/cases.jsonl`; results are saved in
+`backend/evals/results/`. Run before and after changing a prompt or model.
+
 ## Status
 
 - Phase 1 – Foundation: complete
 - Phase 2 – Authentication: complete, including web sessions (2b) and Sign in with Google (2c);
   login rate limiting pending
 - Phase 3 – AI assistant: LLM provider layer (3.1), stored conversations with `POST /chat` (3.2)
-  and streaming replies with Stop (3.3) done; structured outputs and tool calling next
+  streaming replies with Stop (3.3), expense extraction with structured outputs (3.4) and
+  tool calling with verified writes (3.5a) done; approvals for sensitive actions next

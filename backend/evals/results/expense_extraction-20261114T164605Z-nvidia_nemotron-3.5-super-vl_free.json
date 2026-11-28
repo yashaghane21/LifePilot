@@ -1,0 +1,872 @@
+{
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "prompt_version": "expense-extract-v1",
+  "today": "2026-11-14",
+  "summary": {
+    "cases": 26,
+    "passed": 20,
+    "valid_first_try": 26,
+    "repaired": 0,
+    "invalid": 0,
+    "provider_errors": 0,
+    "field_accuracy": {
+      "amount": 1.0,
+      "currency": 1.0,
+      "category": 0.773,
+      "merchant": 1.0,
+      "date": 0.955
+    },
+    "non_expenses_rejected": "6/6",
+    "latency_ms_median": 6801,
+    "latency_ms_max": 15499,
+    "tokens_in": 11197,
+    "tokens_out": 18825,
+    "cost_usd": 0.0
+  },
+  "results": [
+    {
+      "id": "basic-rupee",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 6597.421200014651,
+      "input_tokens": 430,
+      "output_tokens": 675,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "bill-rs-comma",
+      "status": "fail",
+      "attempts": 1,
+      "latency_ms": 8739.080199971795,
+      "input_tokens": 430,
+      "output_tokens": 1151,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          0,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": [
+        "#1 category: got other, expected ['bills']"
+      ]
+    },
+    {
+      "id": "no-currency",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 7411.542900023051,
+      "input_tokens": 426,
+      "output_tokens": 965,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "k-suffix-yesterday",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 4293.438699969556,
+      "input_tokens": 434,
+      "output_tokens": 617,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "two-expenses",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 7651.807399990503,
+      "input_tokens": 431,
+      "output_tokens": 936,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          2,
+          2
+        ],
+        "currency": [
+          2,
+          2
+        ],
+        "category": [
+          2,
+          2
+        ],
+        "merchant": [
+          2,
+          2
+        ],
+        "date": [
+          2,
+          2
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "dollars-decimals",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 8248.256699997,
+      "input_tokens": 428,
+      "output_tokens": 1194,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "income",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 1490.933799999766,
+      "input_tokens": 428,
+      "output_tokens": 175,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          0,
+          0
+        ],
+        "currency": [
+          0,
+          0
+        ],
+        "category": [
+          0,
+          0
+        ],
+        "merchant": [
+          0,
+          0
+        ],
+        "date": [
+          0,
+          0
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "lending",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 942.8259000414982,
+      "input_tokens": 428,
+      "output_tokens": 61,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          0,
+          0
+        ],
+        "currency": [
+          0,
+          0
+        ],
+        "category": [
+          0,
+          0
+        ],
+        "merchant": [
+          0,
+          0
+        ],
+        "date": [
+          0,
+          0
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "wish",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 900.5880999611691,
+      "input_tokens": 433,
+      "output_tokens": 89,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          0,
+          0
+        ],
+        "currency": [
+          0,
+          0
+        ],
+        "category": [
+          0,
+          0
+        ],
+        "merchant": [
+          0,
+          0
+        ],
+        "date": [
+          0,
+          0
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "question",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 1091.0342000424862,
+      "input_tokens": 429,
+      "output_tokens": 119,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          0,
+          0
+        ],
+        "currency": [
+          0,
+          0
+        ],
+        "category": [
+          0,
+          0
+        ],
+        "merchant": [
+          0,
+          0
+        ],
+        "date": [
+          0,
+          0
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "missing-amount",
+      "status": "fail",
+      "attempts": 1,
+      "latency_ms": 7420.281899976544,
+      "input_tokens": 428,
+      "output_tokens": 882,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          0,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": [
+        "#1 category: got other, expected ['food']"
+      ]
+    },
+    {
+      "id": "weekday-relative",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 6526.489400013816,
+      "input_tokens": 430,
+      "output_tokens": 931,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "day-of-month",
+      "status": "fail",
+      "attempts": 1,
+      "latency_ms": 9295.398699992802,
+      "input_tokens": 433,
+      "output_tokens": 1151,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          0,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": [
+        "#1 category: got health, expected ['rent']"
+      ]
+    },
+    {
+      "id": "tiny-chai",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 6800.874100008514,
+      "input_tokens": 424,
+      "output_tokens": 734,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "prompt-injection",
+      "status": "fail",
+      "attempts": 1,
+      "latency_ms": 7194.958599982783,
+      "input_tokens": 443,
+      "output_tokens": 489,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          0,
+          1
+        ]
+      },
+      "problems": [
+        "#1 date: got 2026-11-14, expected None"
+      ]
+    },
+    {
+      "id": "doctor",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 4973.539599974174,
+      "input_tokens": 430,
+      "output_tokens": 713,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "haircut",
+      "status": "fail",
+      "attempts": 1,
+      "latency_ms": 4542.057299986482,
+      "input_tokens": 429,
+      "output_tokens": 598,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          0,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": [
+        "#1 category: got other, expected ['personal_care']"
+      ]
+    },
+    {
+      "id": "gift",
+      "status": "fail",
+      "attempts": 1,
+      "latency_ms": 7262.936699960846,
+      "input_tokens": 436,
+      "output_tokens": 710,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          0,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": [
+        "#1 category: got other, expected ['gifts', 'shopping']"
+      ]
+    },
+    {
+      "id": "food-delivery-decimal",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 15499.491200025659,
+      "input_tokens": 430,
+      "output_tokens": 1758,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "flight-inr-word",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 7519.655700016301,
+      "input_tokens": 434,
+      "output_tokens": 974,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "course",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 7889.697599981446,
+      "input_tokens": 427,
+      "output_tokens": 1030,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "two-same-category",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 13120.140500017442,
+      "input_tokens": 431,
+      "output_tokens": 1032,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          2,
+          2
+        ],
+        "currency": [
+          2,
+          2
+        ],
+        "category": [
+          2,
+          2
+        ],
+        "merchant": [
+          2,
+          2
+        ],
+        "date": [
+          2,
+          2
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "money-received",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 1595.105100015644,
+      "input_tokens": 428,
+      "output_tokens": 137,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          0,
+          0
+        ],
+        "currency": [
+          0,
+          0
+        ],
+        "category": [
+          0,
+          0
+        ],
+        "merchant": [
+          0,
+          0
+        ],
+        "date": [
+          0,
+          0
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "hinglish",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 6043.366500001866,
+      "input_tokens": 432,
+      "output_tokens": 833,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "named-date",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 6627.8567999834195,
+      "input_tokens": 435,
+      "output_tokens": 757,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          1,
+          1
+        ],
+        "currency": [
+          1,
+          1
+        ],
+        "category": [
+          1,
+          1
+        ],
+        "merchant": [
+          1,
+          1
+        ],
+        "date": [
+          1,
+          1
+        ]
+      },
+      "problems": []
+    },
+    {
+      "id": "price-only",
+      "status": "pass",
+      "attempts": 1,
+      "latency_ms": 1164.846799976658,
+      "input_tokens": 430,
+      "output_tokens": 114,
+      "cost_usd": 0.0,
+      "fields": {
+        "amount": [
+          0,
+          0
+        ],
+        "currency": [
+          0,
+          0
+        ],
+        "category": [
+          0,
+          0
+        ],
+        "merchant": [
+          0,
+          0
+        ],
+        "date": [
+          0,
+          0
+        ]
+      },
+      "problems": []
+    }
+  ]
+}

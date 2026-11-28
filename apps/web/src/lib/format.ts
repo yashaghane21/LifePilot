@@ -1,15 +1,29 @@
 import type { IsoDate, IsoDateTime, Money } from '../api/types'
 
-const inr = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-})
+const moneyFormats = new Map<string, Intl.NumberFormat>()
 
-/** "1850.00" → "₹1,850". Converting to a number is safe here: display only, no arithmetic. */
-export function formatMoney(amount: Money): string {
-  return inr.format(Number(amount))
+/**
+ * "1850.00" → "₹1,850"; ("15.49", "USD") → "$15.49".
+ * Converting to a number is safe here: display only, never arithmetic.
+ */
+export function formatMoney(amount: Money, currency = 'INR'): string {
+  let format = moneyFormats.get(currency)
+  if (!format) {
+    format = new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })
+    moneyFormats.set(currency, format)
+  }
+  return format.format(Number(amount))
+}
+
+/** "personal_care" → "Personal care" */
+export function categoryLabel(category: string): string {
+  const words = category.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 /** Display-only ratio for progress bars, clamped to 0..1. */

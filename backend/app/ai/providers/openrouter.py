@@ -126,6 +126,11 @@ class OpenRouterProvider:
                 "type": "json_schema",
                 "json_schema": {"name": response_schema.name, "strict": True, "schema": response_schema.schema},
             }
+        if tools or response_schema:
+            # OpenRouter routes each request to one of several hosts for a model, and a host that
+            # doesn't support a parameter may silently ignore it. Insist on hosts that support
+            # tools / structured output instead of getting free-form text back.
+            body["provider"] = {"require_parameters": True}
         return body
 
     # ----------------------------------------------------------------- complete
@@ -179,9 +184,10 @@ class OpenRouterProvider:
         messages: Sequence[ChatMessage],
         *,
         model: str | None = None,
+        tools: Sequence[ToolSpec] = (),
         max_output_tokens: int = 4096,
     ) -> AsyncIterator[StreamEvent]:
-        body = self._body(messages, model, (), None, max_output_tokens) | {"stream": True}
+        body = self._body(messages, model, tools, None, max_output_tokens) | {"stream": True}
         started = time.perf_counter()
         attempt = 0
         while True:
@@ -227,6 +233,9 @@ class OpenRouterProvider:
         model = requested_model
         generation_id: str | None = None
         first_token_ms: float | None = None
+        # Tool calls arrive in fragments keyed by index: the id and name once, the JSON
+        # arguments split across many chunks. They are joined here and returned at the end.
+        calls: dict[int, dict[str, str]] = {}
 
         async for line in response.aiter_lines():
             # Blank lines separate events; lines starting with ":" are keep-alive comments
@@ -251,8 +260,15 @@ class OpenRouterProvider:
             if chunk.get("usage"):
                 usage = chunk["usage"]
             for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                for fragment in delta.get("tool_calls") or []:
+                    slot = calls.setdefault(int(fragment.get("index") or 0), {"id": "", "name": "", "arguments": ""})
+                    function = fragment.get("function") or {}
+                    slot["id"] = slot["id"] or fragment.get("id") or ""
+                    slot["name"] = slot["name"] or function.get("name") or ""
+                    slot["arguments"] += function.get("arguments") or ""
                 # `delta.reasoning` (hidden thinking) is deliberately not forwarded.
-                text = (choice.get("delta") or {}).get("content")
+                text = delta.get("content")
                 if text:
                     if first_token_ms is None:
                         first_token_ms = (time.perf_counter() - started) * 1000
@@ -263,7 +279,10 @@ class OpenRouterProvider:
 
         result = ChatResult(
             content="".join(parts),
-            tool_calls=(),
+            tool_calls=tuple(
+                ToolCall(id=slot["id"] or f"call_{index}", name=slot["name"], arguments=slot["arguments"] or "{}")
+                for index, slot in sorted(calls.items())
+            ),
             finish_reason=_FINISH_REASONS.get(finish or "", "other"),
             usage=_usage(usage),
             model=model,

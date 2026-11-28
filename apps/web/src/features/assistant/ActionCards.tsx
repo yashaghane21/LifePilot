@@ -1,16 +1,17 @@
-// Cards for tool results and approvals, from the approved assistant design. Not used yet:
-// they get wired to real data when tool calling arrives (Phase 3.5).
+// Cards for tool results (Phase 3.5a) and approvals (ApprovalCard: wired up in 3.5b).
 import { Icon } from '../../components/ui/Icon'
 
 export interface ToolResultCardProps {
   tool: string
-  status: 'verified' | 'failed'
+  ok: boolean
+  title: string
   fields: { label: string; value: string }[]
-  recordRef: string
+  recordRef: string | null
 }
 
-export function ToolResultCard({ tool, status, fields, recordRef }: ToolResultCardProps) {
-  const verified = status === 'verified'
+/** The verified result of one action. Values come from the database read-back, not the model. */
+export function ToolResultCard({ tool, ok, title, fields, recordRef }: ToolResultCardProps) {
+  const verified = ok
   return (
     <div className="overflow-hidden rounded-2xl border border-line">
       <div
@@ -20,7 +21,7 @@ export function ToolResultCard({ tool, status, fields, recordRef }: ToolResultCa
       >
         <span className="flex items-center gap-2">
           <Icon name={verified ? 'check' : 'warning'} size={16} strokeWidth={2.5} />
-          {verified ? 'Saved and verified' : 'Could not verify'}
+          {title}
         </span>
         <span className="font-mono text-xs font-medium">{tool}</span>
       </div>
@@ -32,7 +33,9 @@ export function ToolResultCard({ tool, status, fields, recordRef }: ToolResultCa
           </div>
         ))}
       </dl>
-      <p className="m-0 px-4 pb-3 text-xs text-muted">Stored as {recordRef} · read back from the database</p>
+      {recordRef && (
+        <p className="m-0 px-4 pb-3 text-xs text-muted">Stored as {recordRef} · read back from the database</p>
+      )}
     </div>
   )
 }

@@ -27,8 +27,12 @@ export type IconName =
   | 'trash'
   | 'retry'
   | 'stop'
+  | 'chevronLeft'
+  | 'chevronRight'
 
 const PATHS: Record<IconName, ReactNode> = {
+  chevronLeft: <path d="M15 18l-6-6 6-6" />,
+  chevronRight: <path d="M9 18l6-6-6-6" />,
   trash: (
     <>
       <path d="M4 7h16" />

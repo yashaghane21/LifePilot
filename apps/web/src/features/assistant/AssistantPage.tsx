@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { chatApi } from '../../api/chat'
 import { ApiError } from '../../api/http'
-import type { ConversationSummary, StoredMessage } from '../../api/types'
+import type { ConversationSummary, StoredMessage, ToolTraceEntry } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
 import { PageState } from '../../components/ui/PageState'
 import { useApi } from '../../lib/useApi'
+import { ToolResultCard } from './ActionCards'
 import { useConversations } from './conversationsContext'
 import { Markdown } from './Markdown'
 
@@ -61,9 +62,16 @@ interface Failure {
 interface LiveTurn {
   userText: string
   text: string
+  /** Actions in this turn: `entry` is empty while the action is still running. */
+  tools: { callId: string; label: string; entry?: ToolTraceEntry }[]
 }
 
-function localMessage(role: StoredMessage['role'], content: string, finishReason: string | null): StoredMessage {
+function localMessage(
+  role: StoredMessage['role'],
+  content: string,
+  finishReason: string | null,
+  toolTrace: ToolTraceEntry[] | null = null,
+): StoredMessage {
   return {
     id: crypto.randomUUID(),
     role,
@@ -75,6 +83,7 @@ function localMessage(role: StoredMessage['role'], content: string, finishReason
     cost_usd: null,
     latency_ms: null,
     finish_reason: finishReason,
+    tool_trace: toolTrace,
   }
 }
 
@@ -126,10 +135,12 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
     const controller = new AbortController()
     abortRef.current = controller
     followRef.current = true
-    setLive({ userText: text, text: '' })
     setFailure(null)
     let started: { conversation_id: string; title: string } | null = null
     let received = ''
+    let tools: LiveTurn['tools'] = []
+    const show = () => setLive({ userText: text, text: received, tools })
+    show()
     try {
       const request = { message: text, ...(conversationId ? { conversation_id: conversationId } : {}) }
       for await (const event of chatApi.stream(request, controller.signal)) {
@@ -137,7 +148,14 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
           started = event
         } else if (event.type === 'delta') {
           received += event.text
-          setLive({ userText: text, text: received })
+          show()
+        } else if (event.type === 'tool_start') {
+          tools = [...tools, { callId: event.call_id, label: event.label }]
+          show()
+        } else if (event.type === 'tool_result') {
+          const { type: _type, call_id: callId, ...entry } = event
+          tools = tools.map((t) => (t.callId === callId ? { ...t, entry } : t))
+          show()
         } else if (event.type === 'done') {
           finish(event.conversation, [event.user_message, event.assistant_message])
           return
@@ -149,13 +167,19 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
       if (alive.current) setFailure({ text, message: 'The connection was lost before the reply finished.' })
     } catch (error) {
       if (controller.signal.aborted) {
-        // Stopped. The server saves what was received; show the same thing here.
+        // Stopped. The server keeps what was shown and any actions already done; mirror that.
         const partial = received.trim()
-        if (started && partial) {
+        const done = tools.flatMap((t) => (t.entry ? [t.entry] : []))
+        if (started && (partial || done.length > 0)) {
           const now = new Date().toISOString()
           finish({ id: started.conversation_id, title: started.title, created_at: now, updated_at: now }, [
             localMessage('user', text, null),
-            localMessage('assistant', partial, 'cancelled'),
+            localMessage(
+              'assistant',
+              partial || 'The reply was interrupted. Completed actions are shown above.',
+              'cancelled',
+              done.length > 0 ? done : null,
+            ),
           ])
         } else if (alive.current) {
           setFailure({ text, message: 'Stopped before LifePilot replied.' })
@@ -231,7 +255,9 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
                     <li className="flex flex-col">
                       <UserBubble text={live.userText} />
                     </li>
-                    <li className="flex flex-col">{live.text ? <StreamingReply text={live.text} /> : <Thinking />}</li>
+                    <li className="flex flex-col">
+                      {live.text || live.tools.length > 0 ? <StreamingReply live={live} /> : <Thinking />}
+                    </li>
                   </>
                 )}
                 {failure && (
@@ -267,7 +293,7 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
           </>
         )}
         <p className="m-0 flex-none px-5 pb-3 text-center text-xs text-muted">
-          LifePilot can make mistakes. It can't read or change your saved records yet.
+          LifePilot can make mistakes. Saved records are always shown with what the database stored.
         </p>
       </section>
 
@@ -288,9 +314,28 @@ function UserBubble({ text, faded = false }: { text: string; faded?: boolean }) 
   )
 }
 
+function ToolCards({ entries }: { entries: ToolTraceEntry[] }) {
+  return (
+    <ul aria-label="Actions" className="m-0 flex list-none flex-col gap-2.5 p-0">
+      {entries.map((entry, index) => (
+        <li key={index}>
+          <ToolResultCard
+            tool={entry.tool}
+            ok={entry.ok}
+            title={entry.title}
+            fields={entry.fields}
+            recordRef={entry.record_ref}
+          />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function AssistantReply({ message }: { message: StoredMessage }) {
   return (
     <div className="flex flex-col gap-2.5">
+      {message.tool_trace && message.tool_trace.length > 0 && <ToolCards entries={message.tool_trace} />}
       <Markdown text={message.content} />
       {message.finish_reason === 'length' && (
         <p className="m-0 text-xs font-medium text-warning">This reply was cut off because it reached the length limit.</p>
@@ -303,11 +348,20 @@ function AssistantReply({ message }: { message: StoredMessage }) {
   )
 }
 
-function StreamingReply({ text }: { text: string }) {
+function StreamingReply({ live }: { live: LiveTurn }) {
+  const finished = live.tools.flatMap((t) => (t.entry ? [t.entry] : []))
+  const running = live.tools.filter((t) => !t.entry)
   // aria-busy: screen readers wait for the finished reply instead of announcing every word.
   return (
     <div aria-busy="true" className="flex flex-col gap-2.5">
-      <Markdown text={text} />
+      {finished.length > 0 && <ToolCards entries={finished} />}
+      {running.map((t) => (
+        <p key={t.callId} role="status" className="m-0 flex items-center gap-2 text-sm text-muted">
+          <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-accent" />
+          {t.label}…
+        </p>
+      ))}
+      {live.text && <Markdown text={live.text} />}
       <span aria-hidden="true" className="inline-block h-4 w-2 animate-pulse rounded-sm bg-ink-soft" />
     </div>
   )
@@ -506,13 +560,13 @@ function DetailsPanel({ reply, onClose }: { reply: StoredMessage | null; onClose
       <div className="flex flex-col gap-1.5 rounded-xl bg-bubble p-3.5">
         <span className="text-[13px] font-semibold">Sent to the language model</span>
         <span className="text-[13px] leading-normal text-muted">
-          LifePilot's instructions, up to the last 20 messages of this chat, and your new message. Your name, email
-          and saved records are not sent.
+          LifePilot's instructions, up to the last 20 messages of this chat, your new message, and the results of
+          any lookups it runs (only the matching expenses). Your name and email are never sent.
         </span>
       </div>
       <p className="m-0 text-xs leading-normal text-muted">
-        Coming next: tools that read and save your records, each result checked against the database before
-        LifePilot confirms it.
+        Saving an expense is checked by reading it back from the database. Coming next: deleting or changing
+        records will ask for your approval first.
       </p>
     </aside>
   )

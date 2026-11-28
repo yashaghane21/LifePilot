@@ -1,8 +1,10 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -58,6 +60,8 @@ class Message(Base):
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 8))
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     finish_reason: Mapped[str | None] = mapped_column(String(20))
+    # Tools the assistant used for this reply, with their verified results (shown as cards).
+    tool_trace: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
 
     def __repr__(self) -> str:
         return f"<Message id={self.id} role={self.role}>"

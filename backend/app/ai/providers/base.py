@@ -137,9 +137,12 @@ class LLMProvider(Protocol):
         messages: Sequence[ChatMessage],
         *,
         model: str | None = None,
+        tools: Sequence[ToolSpec] = (),
         max_output_tokens: int = 4096,
     ) -> AsyncIterator[StreamEvent]:
         """Yield TextDelta events as text arrives, then exactly one StreamDone.
+
+        If the model asks for tools, StreamDone.result.tool_calls holds them (complete JSON).
 
         Closing the iterator early (user pressed Stop) closes the connection to the provider.
         """

@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useCallback, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { api } from '../../api/client'
+import { financeApi } from '../../api/finance'
 import type { ActivityItem, DashboardSummary, Task } from '../../api/types'
 import { useCurrentUser } from '../../auth/context'
 import { DomainBadge, SampleDataPill } from '../../components/ui/Badge'
@@ -13,10 +14,12 @@ import {
   datePart,
   formatDayMonth,
   formatLongDate,
+  categoryLabel,
   formatMoney,
   formatTime,
   relativeDayLabel,
 } from '../../lib/format'
+import { todayIso, weekStart } from '../../lib/dates'
 import { useApi } from '../../lib/useApi'
 
 export function DashboardPage() {
@@ -41,7 +44,7 @@ function Dashboard({ data }: { data: DashboardSummary }) {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
           <span className="text-sm text-muted">
-            {formatLongDate(data.date)} · <SampleDataPill />
+            {formatLongDate(data.date)} · Spending is live · other cards: <SampleDataPill />
           </span>
           <h1 className="m-0 font-display text-[34px] font-semibold tracking-tight">
             {greeting(hour)}, {firstName}
@@ -61,11 +64,7 @@ function Dashboard({ data }: { data: DashboardSummary }) {
       <QuickCapture />
 
       <section aria-label="This week" className="grid grid-cols-[repeat(auto-fit,minmax(210px,1fr))] gap-4">
-        <StatCard
-          label="Spent this week"
-          value={formatMoney(week.spent)}
-          hint={week.top_categories.map((c) => `${c.category} ${formatMoney(c.amount)}`).join(' · ')}
-        />
+        <WeekSpendingCard />
         <StatCard label="DSA problems solved" value={week.dsa_solved} hint={`Goal ${week.dsa_goal} this week`} />
         <StatCard
           label="Gym sessions"
@@ -93,6 +92,32 @@ function Dashboard({ data }: { data: DashboardSummary }) {
         </div>
       </div>
     </div>
+  )
+}
+
+/** This week's real spending (Monday to today), from the finance summary. */
+function WeekSpendingCard() {
+  const load = useCallback(() => {
+    const today = todayIso()
+    return financeApi.summary(weekStart(today), today)
+  }, [])
+  const state = useApi(load)
+
+  if (state.status === 'loading') return <StatCard label="Spent this week" value="…" />
+  if (state.status === 'error') return <StatCard label="Spent this week" value="—" hint="Couldn't load spending" />
+  const { spent, currency, by_category: categories, count } = state.data
+  const top = categories
+    .slice(0, 2)
+    .map((c) => `${categoryLabel(c.category)} ${formatMoney(c.amount, currency)}`)
+    .join(' · ')
+  return (
+    <Link to="/finance" className="text-ink no-underline">
+      <StatCard
+        label="Spent this week"
+        value={formatMoney(spent, currency)}
+        hint={count === 0 ? 'Nothing logged yet' : top}
+      />
+    </Link>
   )
 }
 
