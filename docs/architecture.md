@@ -1,6 +1,6 @@
 # LifePilot AI — Architecture
 
-Status: Phases 1–2 complete; Phase 3 (AI assistant) in progress, 3.1–3.5a done. Sections marked **planned** describe agreed design that is not built yet.
+Status: Phases 1–3 complete (3.6 LangGraph port next). Sections marked **planned** describe agreed design that is not built yet.
 
 ## 1. Product loop
 
@@ -336,7 +336,50 @@ sequenceDiagram
   `tool_trace`, so an expense that was saved never disappears from the conversation.
 - **Streaming**: tool calls arrive in fragments keyed by index and are reassembled; the stream
   adds `tool_start` / `tool_result` events. `messages.tool_trace` (JSONB) stores the cards.
-- Sensitive tools (`Tool.sensitive`) are refused until approvals exist (3.5b).
+- Sensitive tools never run from the model's turn; see approvals below.
+
+### Approvals: human in the loop (Phase 3.5b)
+
+```
+app/modules/actions/        PendingAction (pending → approved/rejected → done/failed), atomic decide()
+app/ai/tools/base.py        Tool.sensitive + Tool.preview → ApprovalRequest; Approval (frozen arguments)
+app/ai/tools/registry.py    sensitive call → _propose() (no side effects); run_approved() after the decision
+app/ai/actions/             POST /actions/{id}/approve, POST /actions/{id}/reject
+app/ai/tools/finance.py     delete_expense (sensitive)
+```
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant M as Model
+    participant A as run_agent
+    participant DB as PostgreSQL
+    U->>A: "Delete my Swiggy expense"
+    A->>M: messages + tools
+    M-->>A: find_expenses → delete_expense {expense_id}
+    A->>DB: preview: load the expense (must be the user's), build the summary from the row
+    A-->>M: {status: awaiting_approval, note: nothing done yet}
+    A->>DB: store turn + pending_action (frozen args, summary, expires in 15 min)
+    A-->>U: approval card: "Delete ₹432.50 · Food · Swiggy · 27 Nov" [Cancel] [Delete expense]
+    U->>A: POST /actions/{id}/approve
+    A->>DB: UPDATE … SET status='approved' WHERE id AND user_id AND status='pending' AND not expired RETURNING
+    A->>DB: run the stored action, then VERIFY (row really gone)
+    A->>DB: status done/failed, card status updated, outcome message appended
+    A-->>U: "Deleted and verified"
+```
+
+- **Nothing runs from the model's turn.** A sensitive call is validated, previewed and frozen;
+  the model is told "awaiting approval, nothing done yet" (prompt `chat-v3` forbids claiming it).
+- **The user approves what will really happen**: the summary is built from the database row,
+  not from the model's text, and the stored arguments are what runs (re-validated).
+- **At most once, owner only, before expiry**: one atomic `UPDATE … WHERE status='pending' AND
+  user_id=… AND expires_at > now() RETURNING`. A double click, a second tab or a replayed request
+  gets `409 action_already_decided`; an old card gets `409 action_expired`; another user gets
+  `404` and leaves the action untouched.
+- **No model after the decision**: execution, verification and the outcome message are code.
+  If the target changed meanwhile (already deleted), the action ends `failed` and says so.
+- Pending actions are stored together with the turn and linked to the assistant message that
+  shows the card; the card's status in `messages.tool_trace` is updated on every decision.
 
 **Finance page (real data).** `GET /api/v1/finance/summary?from=&to=` returns, for any period up
 to a year: total and count in the main currency (`DEFAULT_CURRENCY`), totals per category
@@ -498,8 +541,8 @@ suppressed.
 | 2b | Web sessions: refresh tokens in httpOnly cookies, rotation and revocation; web Login/Register screens | Done |
 | 2c | Sign in with Google (OpenID Connect on PyJWT): state + PKCE + nonce, ID-token verification, `oauth_identities` table, nullable `password_hash`, pre-account-hijacking defence | Done |
 | 3c | Google Workspace connector (Calendar, Gmail, Drive): incremental consent per scope, `access_type=offline`, refresh tokens encrypted at rest in `connected_accounts`, revoke on disconnect; Gmail scopes need Google verification before other users | — |
-| 3 | AI assistant: provider abstraction (3.1), chat + conversations (3.2), streaming (3.3), structured outputs + eval (3.4), tool calling with verified writes (3.5a) | 3.1–3.5a done |
-| 3.5b | Approvals for sensitive tools (delete/change): hand-built `pending_actions` table, approve/reject endpoints, approval card; the approved action runs exactly as shown | Next |
+| 3 | AI assistant: provider abstraction (3.1), chat + conversations (3.2), streaming (3.3), structured outputs + eval (3.4), tool calling with verified writes (3.5a), approvals (3.5b) | Done |
+| 3.5b | Approvals for sensitive tools: hand-built `pending_actions` table, atomic approve/reject, approval card; `delete_expense` is the first sensitive tool | Done |
 | 3.6 | Port the agent loop to **LangGraph**: same tools, tests and eval; Postgres checkpointer; approvals as `interrupt()`; written comparison with the hand-built loop (see §13) | — |
 | 4 | Personal memory: extraction, storage, retrieval, semantic memory (pgvector); memory update flow as a LangGraph graph | — |
 | 5 | Finance: expenses (model, service, tools started in 3.5a), budgets, income, borrowings, dashboard | Started |

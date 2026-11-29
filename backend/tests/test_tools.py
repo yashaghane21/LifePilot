@@ -197,7 +197,8 @@ class TestTools:
 
         assert outcome.ok
         assert outcome.data["totals"] == [{"currency": "INR", "total": "250.00", "count": 1}]
-        assert "expense_id" not in json.dumps(outcome.data)  # only what an answer needs
+        # Only what an answer (or a deletion request) needs.
+        assert set(outcome.data["expenses"][0]) == {"id", "date", "amount", "currency", "category", "merchant", "description"}
 
 
 class TestAgentLoop:

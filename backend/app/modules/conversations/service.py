@@ -138,6 +138,45 @@ async def record_turn(
     return conversation, user_message, assistant_message
 
 
+async def append_assistant_message(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    content: str,
+    *,
+    tool_trace: list[dict[str, Any]] | None = None,
+) -> Message:
+    """Add an assistant message written by the app itself (no model), e.g. the outcome of an
+    approved action. Does not commit."""
+    conversation = await get_conversation(db, user_id, conversation_id)
+    conversation.updated_at = func.now()
+    message = Message(
+        conversation_id=conversation.id,
+        user_id=user_id,
+        role="assistant",
+        content=content,
+        finish_reason="stop",
+        tool_trace=tool_trace,
+    )
+    db.add(message)
+    await db.flush()
+    return message
+
+
+async def set_action_status(
+    db: AsyncSession, user_id: uuid.UUID, message_id: uuid.UUID, action_id: str, status: str
+) -> None:
+    """Update the status shown on an approval card stored in a message's tool trace. Does not commit."""
+    message = await db.scalar(select(Message).where(Message.id == message_id, Message.user_id == user_id))
+    if message is None or not message.tool_trace:
+        return
+    # Build a new list: SQLAlchemy only notices a changed JSONB value when it is reassigned.
+    message.tool_trace = [
+        {**entry, "status": status} if entry.get("action_id") == action_id else entry for entry in message.tool_trace
+    ]
+    await db.flush()
+
+
 async def delete_conversation(db: AsyncSession, user_id: uuid.UUID, conversation_id: uuid.UUID) -> None:
     """Delete a conversation and (by cascade) all its messages."""
     result = await db.execute(

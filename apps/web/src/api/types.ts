@@ -158,11 +158,18 @@ export interface StoredMessage {
 
 /** One tool the assistant used, with its verified result. */
 export interface ToolTraceEntry {
+  /** 'approval': a sensitive action waiting for (or after) the user's decision. */
+  kind?: 'result' | 'approval'
   tool: string
   ok: boolean
   title: string
   fields: { label: string; value: string }[]
   record_ref: string | null
+  // Approval cards only.
+  action_id?: string
+  summary?: string
+  confirm_label?: string
+  status?: 'pending' | 'approved' | 'rejected' | 'done' | 'failed' | 'expired'
 }
 
 /** GET /api/v1/conversations/{id} */

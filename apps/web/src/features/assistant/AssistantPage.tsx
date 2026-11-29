@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { actionsApi } from '../../api/actions'
 import { chatApi } from '../../api/chat'
 import { ApiError } from '../../api/http'
 import type { ConversationSummary, StoredMessage, ToolTraceEntry } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
 import { PageState } from '../../components/ui/PageState'
 import { useApi } from '../../lib/useApi'
-import { ToolResultCard } from './ActionCards'
+import { ApprovalCard, ToolResultCard } from './ActionCards'
 import { useConversations } from './conversationsContext'
 import { Markdown } from './Markdown'
 
@@ -202,7 +203,33 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
     abortRef.current?.abort()
   }
 
-  const lastReply = messages.findLast((m) => m.role === 'assistant') ?? null
+  /** Approve or cancel a proposed action, then show the updated card and the outcome message. */
+  async function decide(messageId: string, actionId: string, approve: boolean): Promise<string | null> {
+    const setStatus = (status: NonNullable<ToolTraceEntry['status']>) =>
+      setMessages((current) =>
+        current.map((m) =>
+          m.id === messageId && m.tool_trace
+            ? { ...m, tool_trace: m.tool_trace.map((e) => (e.action_id === actionId ? { ...e, status } : e)) }
+            : m,
+        ),
+      )
+    try {
+      const result = approve ? await actionsApi.approve(actionId) : await actionsApi.reject(actionId)
+      if (!alive.current) return null
+      setStatus(result.action.status)
+      setMessages((current) => [...current, result.message])
+      return null
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'action_expired') {
+        setStatus('expired')
+        return null
+      }
+      return error instanceof ApiError ? error.message : 'Could not reach LifePilot. Check your connection.'
+    }
+  }
+
+  // The latest reply a model wrote: app-written messages (e.g. an approval's outcome) have no model.
+  const lastReply = messages.findLast((m) => m.role === 'assistant' && m.model !== null) ?? null
   const isEmpty = messages.length === 0 && live === null && failure === null
 
   return (
@@ -247,7 +274,14 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
               <ol aria-label="Messages" className="mx-auto my-0 flex max-w-3xl list-none flex-col gap-8 px-5 py-6">
                 {messages.map((message) => (
                   <li key={message.id} className="flex flex-col">
-                    {message.role === 'user' ? <UserBubble text={message.content} /> : <AssistantReply message={message} />}
+                    {message.role === 'user' ? (
+                      <UserBubble text={message.content} />
+                    ) : (
+                      <AssistantReply
+                        message={message}
+                        onDecide={(actionId, approve) => decide(message.id, actionId, approve)}
+                      />
+                    )}
                   </li>
                 ))}
                 {live !== null && (
@@ -314,28 +348,62 @@ function UserBubble({ text, faded = false }: { text: string; faded?: boolean }) 
   )
 }
 
-function ToolCards({ entries }: { entries: ToolTraceEntry[] }) {
+type DecideFn = (actionId: string, approve: boolean) => Promise<string | null>
+
+function ToolCards({ entries, onDecide }: { entries: ToolTraceEntry[]; onDecide?: DecideFn }) {
   return (
     <ul aria-label="Actions" className="m-0 flex list-none flex-col gap-2.5 p-0">
       {entries.map((entry, index) => (
-        <li key={index}>
-          <ToolResultCard
-            tool={entry.tool}
-            ok={entry.ok}
-            title={entry.title}
-            fields={entry.fields}
-            recordRef={entry.record_ref}
-          />
+        <li key={entry.action_id ?? index}>
+          {entry.kind === 'approval' && entry.action_id ? (
+            <ApprovalEntry entry={entry} onDecide={onDecide} />
+          ) : (
+            <ToolResultCard
+              tool={entry.tool}
+              ok={entry.ok}
+              title={entry.title}
+              fields={entry.fields}
+              recordRef={entry.record_ref}
+            />
+          )}
         </li>
       ))}
     </ul>
   )
 }
 
-function AssistantReply({ message }: { message: StoredMessage }) {
+function ApprovalEntry({ entry, onDecide }: { entry: ToolTraceEntry; onDecide?: DecideFn }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handle(approve: boolean) {
+    if (!onDecide || !entry.action_id) return
+    setBusy(true)
+    setError(null)
+    const problem = await onDecide(entry.action_id, approve)
+    setBusy(false)
+    setError(problem)
+  }
+
+  return (
+    <ApprovalCard
+      summary={entry.summary ?? entry.title}
+      confirmLabel={entry.confirm_label ?? 'Approve'}
+      status={entry.status ?? 'pending'}
+      fields={entry.fields}
+      onDecide={onDecide ? (approve) => void handle(approve) : undefined}
+      busy={busy}
+      error={error}
+    />
+  )
+}
+
+function AssistantReply({ message, onDecide }: { message: StoredMessage; onDecide?: DecideFn }) {
   return (
     <div className="flex flex-col gap-2.5">
-      {message.tool_trace && message.tool_trace.length > 0 && <ToolCards entries={message.tool_trace} />}
+      {message.tool_trace && message.tool_trace.length > 0 && (
+        <ToolCards entries={message.tool_trace} onDecide={onDecide} />
+      )}
       <Markdown text={message.content} />
       {message.finish_reason === 'length' && (
         <p className="m-0 text-xs font-medium text-warning">This reply was cut off because it reached the length limit.</p>
@@ -565,8 +633,8 @@ function DetailsPanel({ reply, onClose }: { reply: StoredMessage | null; onClose
         </span>
       </div>
       <p className="m-0 text-xs leading-normal text-muted">
-        Saving an expense is checked by reading it back from the database. Coming next: deleting or changing
-        records will ask for your approval first.
+        Saving an expense is checked by reading it back from the database. Deleting asks for your approval
+        first, and then runs exactly what the card showed.
       </p>
     </aside>
   )

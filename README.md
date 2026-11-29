@@ -101,4 +101,5 @@ Scores labelled cases in `evals/expense_extraction/cases.jsonl`; results are sav
   login rate limiting pending
 - Phase 3 – AI assistant: LLM provider layer (3.1), stored conversations with `POST /chat` (3.2)
   streaming replies with Stop (3.3), expense extraction with structured outputs (3.4) and
-  tool calling with verified writes (3.5a) done; approvals for sensitive actions next
+  tool calling with verified writes (3.5a) and approvals for sensitive actions (3.5b) done;
+  LangGraph port (3.6) next

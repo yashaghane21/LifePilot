@@ -122,3 +122,11 @@ async def spending_summary(
         transactions_total=sum(t.count for t in totals),
         transactions_limit=SUMMARY_TRANSACTIONS,
     )
+
+
+async def delete_expense(db: AsyncSession, user_id: uuid.UUID, expense_id: uuid.UUID) -> Expense:
+    """Delete one of the user's expenses and return what was deleted. Commits."""
+    expense = await get_expense(db, user_id, expense_id)  # 404 unless it exists and is theirs
+    await db.delete(expense)
+    await db.commit()
+    return expense

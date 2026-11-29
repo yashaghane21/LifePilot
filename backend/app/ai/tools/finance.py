@@ -1,15 +1,17 @@
 """Finance tools: record an expense, look expenses up. Both go through the finance service."""
 
 import datetime as dt
+import uuid
 from decimal import Decimal
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.ai.tools.base import Tool, ToolContext, ToolOutcome
+from app.ai.tools.base import ApprovalRequest, Tool, ToolContext, ToolOutcome
 from app.db.session import SessionLocal
 from app.modules.finance import service
 from app.modules.finance.categories import Category
+from app.modules.finance.models import Expense
 from app.modules.finance.schemas import ExpenseCreate
 
 MAX_ITEMS = 25
@@ -154,9 +156,11 @@ async def _find_expenses(args: FindExpensesArgs, ctx: ToolContext) -> ToolOutcom
             "totals": [t.model_dump(mode="json") for t in totals],
             "expense_count": count,
             "expenses_shown": len(items),
-            # Only what an answer needs: no ids, no notes beyond the short description.
+            # Only what an answer needs. The id is included so a specific expense can be
+            # deleted (which still requires the user's approval).
             "expenses": [
                 {
+                    "id": str(e.id),
                     "date": e.spent_on.isoformat(),
                     "amount": format(e.amount, "f"),
                     "currency": e.currency,
@@ -179,8 +183,74 @@ FIND_EXPENSES = Tool(
         "Look up the user's recorded expenses between two dates (inclusive), optionally for one category. "
         "Returns totals per currency computed by the database and up to 25 recent expenses. Use it for "
         "every question about past spending, converting periods like 'this week' or 'last month' into "
-        "dates using today's date. Never estimate or add up totals yourself."
+        "dates using today's date. Never estimate or add up totals yourself. Each expense has an id, "
+        "used by delete_expense."
     ),
     args_model=FindExpensesArgs,
     run=_find_expenses,
+)
+
+
+# --------------------------------------------------------------- delete_expense (sensitive)
+
+
+class DeleteExpenseArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expense_id: uuid.UUID = Field(description="The id of the expense, from find_expenses")
+
+
+def _describe(expense: Expense) -> list[tuple[str, str]]:
+    fields = [("Amount", money(expense.amount, expense.currency)), ("Category", nice_category(expense.category))]
+    if expense.merchant:
+        fields.append(("Merchant", expense.merchant))
+    fields.append(("Date", nice_date(expense.spent_on)))
+    return fields
+
+
+async def _preview_delete(args: DeleteExpenseArgs, ctx: ToolContext) -> ApprovalRequest:
+    # The summary is built from the database row, never from the model's words: the user
+    # approves what will really happen.
+    async with SessionLocal() as db:
+        expense = await service.get_expense(db, ctx.user_id, args.expense_id)  # 404 unless theirs
+    what = " · ".join(value for _, value in _describe(expense))
+    return ApprovalRequest(
+        summary=f"Delete this expense: {what}. This can't be undone.",
+        confirm_label="Delete expense",
+        fields=_describe(expense),
+    )
+
+
+async def _delete_expense(args: DeleteExpenseArgs, ctx: ToolContext) -> ToolOutcome:
+    async with SessionLocal() as db:
+        deleted = await service.delete_expense(db, ctx.user_id, args.expense_id)
+    # VERIFY: the row must really be gone.
+    async with SessionLocal() as db:
+        try:
+            await service.get_expense(db, ctx.user_id, args.expense_id)
+        except service.ExpenseNotFoundError:
+            pass
+        else:
+            return ToolOutcome.failed("Could not verify", "The expense still exists after deleting it.")
+    return ToolOutcome(
+        ok=True,
+        data={"ok": True, "deleted": True, "verified": True},
+        title="Deleted and verified",
+        fields=_describe(deleted),
+    )
+
+
+DELETE_EXPENSE = Tool(
+    name="delete_expense",
+    label="Preparing deletion",
+    description=(
+        "Delete one of the user's expenses, by the id find_expenses returned. This does NOT delete "
+        "anything by itself: the app shows the user an approval card and deletes only if they approve. "
+        "After calling it, tell the user to review and confirm the request in the app. Never say the "
+        "expense was deleted."
+    ),
+    args_model=DeleteExpenseArgs,
+    run=_delete_expense,
+    sensitive=True,
+    preview=_preview_delete,
 )

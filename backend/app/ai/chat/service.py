@@ -14,7 +14,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Coroutine
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -24,12 +24,13 @@ from app.ai.chat.context import MAX_HISTORY_MESSAGES, PastMessage, build_message
 from app.ai.chat.schemas import ChatResponse
 from app.ai.prompts.system import PROMPT_VERSION
 from app.ai.providers.base import ChatMessage, ChatResult, LLMError, LLMProvider, StreamDone, TextDelta
-from app.ai.tools.base import ToolContext
+from app.ai.tools.base import Approval, ToolContext
 from app.ai.tools.registry import execute_tool, tool_label, tool_specs
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import request_id_var
 from app.db.session import SessionLocal
+from app.modules.actions import service as actions
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation, Message
 from app.modules.conversations.schemas import ConversationRead, MessageRead
@@ -155,6 +156,8 @@ class AgentState:
 
     rounds: list[list[str]] = field(default_factory=list)
     trace: list[dict[str, Any]] = field(default_factory=list)
+    # Sensitive actions proposed this turn; stored as pending actions together with the turn.
+    approvals: list[Approval] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
     costs: list[float] = field(default_factory=list)
@@ -207,6 +210,8 @@ async def run_agent(provider: LLMProvider, turn: PreparedTurn, state: AgentState
             outcome = await execute_tool(call, ctx)
             entry = outcome.trace_entry(call.name)
             state.trace.append(entry)
+            if outcome.approval:
+                state.approvals.append(outcome.approval)
             yield AgentToolResult(call.id, entry)
             messages.append(ChatMessage(role="tool", content=json.dumps(outcome.data), tool_call_id=call.id))
 
@@ -237,10 +242,29 @@ async def run_agent(provider: LLMProvider, turn: PreparedTurn, state: AgentState
 # --------------------------------------------------------------------- storage
 
 
-async def _store(db: AsyncSession, turn: PreparedTurn, reply: conversations.AssistantReply) -> ChatTurn:
+async def _store(
+    db: AsyncSession, turn: PreparedTurn, reply: conversations.AssistantReply, approvals: list[Approval]
+) -> ChatTurn:
     conversation, user_message, assistant_message = await conversations.record_turn(
         db, turn.user_id, turn.conversation_id, turn.text, reply, new_conversation_id=turn.target_id
     )
+    if approvals:
+        # Linked to the message whose card shows them. Only a stored turn can create pending
+        # actions, so every approval card the user sees has a row behind it.
+        now = datetime.now(UTC)
+        for approval in approvals:
+            await actions.create_pending_action(
+                db,
+                action_id=approval.action_id,
+                user_id=turn.user_id,
+                conversation_id=conversation.id,
+                message_id=assistant_message.id,
+                tool=approval.tool,
+                arguments=approval.arguments,
+                summary=approval.summary,
+                now=now,
+            )
+        await db.commit()
     logger.info(
         "chat_turn",
         extra={
@@ -256,9 +280,11 @@ async def _store(db: AsyncSession, turn: PreparedTurn, reply: conversations.Assi
     return ChatTurn(conversation, user_message, assistant_message)
 
 
-async def _store_in_new_session(turn: PreparedTurn, reply: conversations.AssistantReply) -> ChatTurn:
+async def _store_in_new_session(
+    turn: PreparedTurn, reply: conversations.AssistantReply, approvals: list[Approval]
+) -> ChatTurn:
     async with SessionLocal() as db:
-        return await _store(db, turn, reply)
+        return await _store(db, turn, reply, approvals)
 
 
 async def _save_interrupted(turn: PreparedTurn, state: AgentState, model: str, finish_reason: str) -> None:
@@ -278,7 +304,7 @@ async def _save_interrupted(turn: PreparedTurn, state: AgentState, model: str, f
         tool_trace=state.trace or None,
     )
     try:
-        await _store_in_new_session(turn, reply)
+        await _store_in_new_session(turn, reply, state.approvals)
     except Exception:
         # e.g. the conversation was deleted meanwhile. Nobody is waiting for this result.
         logger.exception("chat_interrupted_reply_not_saved")
@@ -301,7 +327,7 @@ async def run_chat_turn(db: AsyncSession, provider: LLMProvider, turn: PreparedT
             raise to_client_error(exc) from exc
         raise
     assert reply is not None
-    return await _store(db, turn, reply)
+    return await _store(db, turn, reply, state.approvals)
 
 
 # -------------------------------------------------------------------- streaming
@@ -370,7 +396,7 @@ async def stream_chat_turn(provider: LLMProvider, turn: PreparedTurn) -> AsyncIt
     assert reply is not None
     # Shielded: if the client disconnects now, the complete reply is still stored.
     try:
-        stored = await asyncio.shield(_run_in_background(_store_in_new_session(turn, reply)))
+        stored = await asyncio.shield(_run_in_background(_store_in_new_session(turn, reply, state.approvals)))
     except AppError as exc:  # e.g. the conversation was deleted while the model was answering
         yield _sse_error(exc)
         return
