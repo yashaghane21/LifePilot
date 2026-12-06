@@ -12,7 +12,12 @@ from app.db.session import SessionLocal
 from app.modules.finance import service
 from app.modules.finance.categories import Category
 from app.modules.finance.models import Expense
-from app.modules.finance.schemas import ExpenseCreate
+from app.modules.finance.schemas import (
+    CurrencyCode,
+    Description,
+    ExpenseCreate,
+    Merchant,
+)
 
 MAX_ITEMS = 25
 _SYMBOLS = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£"}
@@ -41,12 +46,13 @@ class LogExpenseArgs(BaseModel):
     amount: Annotated[str, StringConstraints(pattern=r"^\d{1,10}(\.\d{1,2})?$")] = Field(
         description='Amount as a plain decimal string, e.g. "250" or "99.50"'
     )
-    currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] | None = Field(
+    # Same field types as ExpenseCreate, so the tool and the business rules can't drift apart.
+    currency: CurrencyCode | None = Field(
         default=None, description="ISO 4217 code if the user stated it, else null (the app applies the default)"
     )
     category: Category
-    merchant: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] | None = None
-    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
+    merchant: Merchant | None = None
+    description: Description | None = None
     date: dt.date | None = Field(default=None, description="YYYY-MM-DD if the user gave a date, else null (means today)")
 
 
@@ -77,15 +83,11 @@ async def _log_expense(args: LogExpenseArgs, ctx: ToolContext) -> ToolOutcome:
     if not verified:
         return ToolOutcome.failed("Could not verify", "The expense was saved but did not read back as expected.")
 
-    date_note = " (assumed today)" if args.date is None else ""
-    currency_note = " (default currency)" if args.currency is None else ""
-    fields = [
-        ("Amount", money(stored.amount, stored.currency) + currency_note),
-        ("Category", nice_category(stored.category)),
-    ]
-    if stored.merchant:
-        fields.append(("Merchant", stored.merchant))
-    fields.append(("Date", nice_date(stored.spent_on) + date_note))
+    fields = _describe(
+        stored,
+        amount_note=" (default currency)" if args.currency is None else "",
+        date_note=" (assumed today)" if args.date is None else "",
+    )
     return ToolOutcome(
         ok=True,
         data={
@@ -200,11 +202,15 @@ class DeleteExpenseArgs(BaseModel):
     expense_id: uuid.UUID = Field(description="The id of the expense, from find_expenses")
 
 
-def _describe(expense: Expense) -> list[tuple[str, str]]:
-    fields = [("Amount", money(expense.amount, expense.currency)), ("Category", nice_category(expense.category))]
+def _describe(expense: Expense, *, amount_note: str = "", date_note: str = "") -> list[tuple[str, str]]:
+    """The card fields for an expense, from the stored row."""
+    fields = [
+        ("Amount", money(expense.amount, expense.currency) + amount_note),
+        ("Category", nice_category(expense.category)),
+    ]
     if expense.merchant:
         fields.append(("Merchant", expense.merchant))
-    fields.append(("Date", nice_date(expense.spent_on)))
+    fields.append(("Date", nice_date(expense.spent_on) + date_note))
     return fields
 
 

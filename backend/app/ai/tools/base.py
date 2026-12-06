@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.ai.providers.base import ToolSpec
+from app.core.config import get_settings
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,11 @@ class ToolContext:
     user_id: uuid.UUID
     today: date
     default_currency: str
+
+    @classmethod
+    def for_user(cls, user_id: uuid.UUID, today: date) -> "ToolContext":
+        # The one place that decides the user's defaults (a per-user setting later).
+        return cls(user_id=user_id, today=today, default_currency=get_settings().default_currency)
 
 
 @dataclass(frozen=True)
@@ -39,7 +45,6 @@ class Approval:
     arguments: dict[str, Any]
     summary: str
     confirm_label: str
-    fields: list[tuple[str, str]]
 
 
 @dataclass(frozen=True)

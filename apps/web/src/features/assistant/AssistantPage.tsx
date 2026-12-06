@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { actionsApi } from '../../api/actions'
 import { chatApi } from '../../api/chat'
 import { ApiError } from '../../api/http'
-import type { ConversationSummary, StoredMessage, ToolTraceEntry } from '../../api/types'
+import type { ApprovalStatus, ConversationSummary, StoredMessage, ToolTraceEntry } from '../../api/types'
 import { Icon } from '../../components/ui/Icon'
 import { PageState } from '../../components/ui/PageState'
 import { useApi } from '../../lib/useApi'
@@ -170,7 +170,7 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
       if (controller.signal.aborted) {
         // Stopped. The server keeps what was shown and any actions already done; mirror that.
         const partial = received.trim()
-        const done = tools.flatMap((t) => (t.entry ? [t.entry] : []))
+        const done = finishedEntries(tools)
         if (started && (partial || done.length > 0)) {
           const now = new Date().toISOString()
           finish({ id: started.conversation_id, title: started.title, created_at: now, updated_at: now }, [
@@ -203,9 +203,12 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
     abortRef.current?.abort()
   }
 
-  /** Approve or cancel a proposed action, then show the updated card and the outcome message. */
-  async function decide(messageId: string, actionId: string, approve: boolean): Promise<string | null> {
-    const setStatus = (status: NonNullable<ToolTraceEntry['status']>) =>
+  /**
+   * Approve or cancel a proposed action, then show the updated card and the outcome message.
+   * Stable (state is only updated through setter callbacks), so memoised replies don't re-render.
+   */
+  const decide: DecideFn = useCallback(async (messageId, actionId, approve) => {
+    const setStatus = (status: ApprovalStatus) =>
       setMessages((current) =>
         current.map((m) =>
           m.id === messageId && m.tool_trace
@@ -226,10 +229,13 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
       }
       return error instanceof ApiError ? error.message : 'Could not reach LifePilot. Check your connection.'
     }
-  }
+  }, [])
 
   // The latest reply a model wrote: app-written messages (e.g. an approval's outcome) have no model.
-  const lastReply = messages.findLast((m) => m.role === 'assistant' && m.model !== null) ?? null
+  const lastReply = useMemo(
+    () => messages.findLast((m) => m.role === 'assistant' && m.model !== null) ?? null,
+    [messages],
+  )
   const isEmpty = messages.length === 0 && live === null && failure === null
 
   return (
@@ -277,10 +283,7 @@ function Chat({ conversationId, initialMessages }: { conversationId: string | nu
                     {message.role === 'user' ? (
                       <UserBubble text={message.content} />
                     ) : (
-                      <AssistantReply
-                        message={message}
-                        onDecide={(actionId, approve) => decide(message.id, actionId, approve)}
-                      />
+                      <AssistantReply message={message} onDecide={decide} />
                     )}
                   </li>
                 ))}
@@ -348,41 +351,66 @@ function UserBubble({ text, faded = false }: { text: string; faded?: boolean }) 
   )
 }
 
-type DecideFn = (actionId: string, approve: boolean) => Promise<string | null>
+/** Resolves to an error message to show on the card, or null. */
+type DecideFn = (messageId: string, actionId: string, approve: boolean) => Promise<string | null>
 
-function ToolCards({ entries, onDecide }: { entries: ToolTraceEntry[]; onDecide?: DecideFn }) {
+function finishedEntries(tools: LiveTurn['tools']): ToolTraceEntry[] {
+  return tools.flatMap((t) => (t.entry ? [t.entry] : []))
+}
+
+function ToolCards({
+  entries,
+  messageId,
+  onDecide,
+}: {
+  entries: ToolTraceEntry[]
+  messageId?: string
+  onDecide?: DecideFn
+}) {
   return (
     <ul aria-label="Actions" className="m-0 flex list-none flex-col gap-2.5 p-0">
-      {entries.map((entry, index) => (
-        <li key={entry.action_id ?? index}>
-          {entry.kind === 'approval' && entry.action_id ? (
-            <ApprovalEntry entry={entry} onDecide={onDecide} />
-          ) : (
-            <ToolResultCard
-              tool={entry.tool}
-              ok={entry.ok}
-              title={entry.title}
-              fields={entry.fields}
-              recordRef={entry.record_ref}
-            />
-          )}
-        </li>
-      ))}
+      {entries.map((entry, index) => {
+        const actionId = entry.kind === 'approval' ? entry.action_id : undefined
+        return (
+          <li key={actionId ?? index}>
+            {actionId ? (
+              <ApprovalEntry
+                entry={entry}
+                decide={messageId && onDecide ? (approve) => onDecide(messageId, actionId, approve) : undefined}
+              />
+            ) : (
+              <ToolResultCard
+                tool={entry.tool}
+                ok={entry.ok}
+                title={entry.title}
+                fields={entry.fields}
+                recordRef={entry.record_ref}
+              />
+            )}
+          </li>
+        )
+      })}
     </ul>
   )
 }
 
-function ApprovalEntry({ entry, onDecide }: { entry: ToolTraceEntry; onDecide?: DecideFn }) {
+function ApprovalEntry({
+  entry,
+  decide,
+}: {
+  entry: ToolTraceEntry
+  /** Missing while the reply is still streaming: the card is then read-only. */
+  decide?: (approve: boolean) => Promise<string | null>
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function handle(approve: boolean) {
-    if (!onDecide || !entry.action_id) return
+    if (!decide) return
     setBusy(true)
     setError(null)
-    const problem = await onDecide(entry.action_id, approve)
+    setError(await decide(approve))
     setBusy(false)
-    setError(problem)
   }
 
   return (
@@ -391,18 +419,19 @@ function ApprovalEntry({ entry, onDecide }: { entry: ToolTraceEntry; onDecide?: 
       confirmLabel={entry.confirm_label ?? 'Approve'}
       status={entry.status ?? 'pending'}
       fields={entry.fields}
-      onDecide={onDecide ? (approve) => void handle(approve) : undefined}
+      onDecide={decide ? (approve) => void handle(approve) : undefined}
       busy={busy}
       error={error}
     />
   )
 }
 
-function AssistantReply({ message, onDecide }: { message: StoredMessage; onDecide?: DecideFn }) {
+// Memoised: a streamed token re-renders the chat, but finished replies don't change.
+const AssistantReply = memo(function AssistantReply({ message, onDecide }: { message: StoredMessage; onDecide: DecideFn }) {
   return (
     <div className="flex flex-col gap-2.5">
       {message.tool_trace && message.tool_trace.length > 0 && (
-        <ToolCards entries={message.tool_trace} onDecide={onDecide} />
+        <ToolCards entries={message.tool_trace} messageId={message.id} onDecide={onDecide} />
       )}
       <Markdown text={message.content} />
       {message.finish_reason === 'length' && (
@@ -414,10 +443,10 @@ function AssistantReply({ message, onDecide }: { message: StoredMessage; onDecid
       </div>
     </div>
   )
-}
+})
 
 function StreamingReply({ live }: { live: LiveTurn }) {
-  const finished = live.tools.flatMap((t) => (t.entry ? [t.entry] : []))
+  const finished = finishedEntries(live.tools)
   const running = live.tools.filter((t) => !t.entry)
   // aria-busy: screen readers wait for the finished reply instead of announcing every word.
   return (

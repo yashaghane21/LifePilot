@@ -1,4 +1,5 @@
 import type { IsoDate, IsoDateTime, Money } from '../api/types'
+import { DAY_MS, toUtc } from './dates'
 
 const moneyFormats = new Map<string, Intl.NumberFormat>()
 
@@ -45,17 +46,17 @@ const time24 = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-di
 
 /** "2026-11-14" → "14 Nov" */
 export function formatDayMonth(date: IsoDate): string {
-  return dayMonth.format(new Date(`${date}T00:00:00Z`))
+  return dayMonth.format(toUtc(date))
 }
 
 /** "2026-11-14" → "Saturday, 14 November" */
 export function formatLongDate(date: IsoDate): string {
-  return weekdayLong.format(new Date(`${date}T00:00:00Z`))
+  return weekdayLong.format(toUtc(date))
 }
 
 /** "2026-11" → "November 2026" */
 export function formatMonth(month: string): string {
-  return monthYear.format(new Date(`${month}-01T00:00:00Z`))
+  return monthYear.format(toUtc(`${month}-01`))
 }
 
 /** Timestamp → "13:05" in the viewer's local time zone. */
@@ -70,9 +71,7 @@ export function datePart(at: IsoDateTime): IsoDate {
 
 /** "Today" / "Yesterday" / "12 Nov", relative to `today`. */
 export function relativeDayLabel(date: IsoDate, today: IsoDate): string {
-  const days = Math.round(
-    (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86_400_000,
-  )
+  const days = Math.round((toUtc(today).getTime() - toUtc(date).getTime()) / DAY_MS)
   if (days === 0) return 'Today'
   if (days === 1) return 'Yesterday'
   return formatDayMonth(date)

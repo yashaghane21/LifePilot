@@ -7,7 +7,6 @@ from datetime import UTC, date, datetime
 
 from app.ai.tools.base import ToolContext
 from app.ai.tools.registry import run_approved
-from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.modules.actions import service as actions
 from app.modules.actions.models import PendingAction
@@ -25,20 +24,18 @@ class Decision:
 async def decide_action(user_id: uuid.UUID, action_id: uuid.UUID, *, approve: bool, today: date) -> Decision:
     now = datetime.now(UTC)
     # 1. Claim it atomically: from here on, nobody else can approve or reject it.
+    # The claimed row comes back from UPDATE ... RETURNING, fully loaded: no need to re-read it.
     async with SessionLocal() as db:
-        await actions.decide(db, user_id, action_id, approve=approve, now=now)
+        claimed = await actions.decide(db, user_id, action_id, approve=approve, now=now)
 
     # 2. Run it (approve only), outside any transaction: the tool opens its own sessions.
     outcome = None
     if approve:
-        async with SessionLocal() as db:
-            action = await actions.get_action(db, user_id, action_id)
-        ctx = ToolContext(user_id=user_id, today=today, default_currency=get_settings().default_currency)
-        outcome = await run_approved(action.tool, action.arguments, ctx)
+        outcome = await run_approved(claimed.tool, claimed.arguments, ToolContext.for_user(user_id, today))
 
     # 3. Record the result, update the approval card, and report it in the chat. One commit.
     async with SessionLocal() as db:
-        action = await actions.get_action(db, user_id, action_id)
+        action = await db.merge(claimed, load=False)
         entry = None
         if outcome is not None:
             entry = outcome.trace_entry(action.tool)
@@ -53,5 +50,4 @@ async def decide_action(user_id: uuid.UUID, action_id: uuid.UUID, *, approve: bo
             db, user_id, action.conversation_id, content, tool_trace=[entry] if entry else None
         )
         await db.commit()
-        await db.refresh(action)
     return Decision(action=action, message=message)

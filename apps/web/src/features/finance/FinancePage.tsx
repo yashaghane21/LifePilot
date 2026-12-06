@@ -10,6 +10,9 @@ import { monthOf, monthRange, shiftMonth, todayIso } from '../../lib/dates'
 import { categoryLabel, formatDayMonth, formatMoney, formatMonth, ratio } from '../../lib/format'
 import { useApi } from '../../lib/useApi'
 
+const MONTH_BUTTON =
+  'flex size-8 cursor-pointer items-center justify-center rounded-lg border-none bg-transparent text-muted hover:bg-bubble hover:text-ink disabled:cursor-not-allowed disabled:opacity-30'
+
 export function FinancePage() {
   const [thisMonth] = useState(() => monthOf(todayIso()))
   const [month, setMonth] = useState(thisMonth)
@@ -24,7 +27,7 @@ export function FinancePage() {
               type="button"
               onClick={() => setMonth((m) => shiftMonth(m, -1))}
               aria-label="Previous month"
-              className="flex size-8 cursor-pointer items-center justify-center rounded-lg border-none bg-transparent text-muted hover:bg-bubble hover:text-ink"
+              className={MONTH_BUTTON}
             >
               <Icon name="chevronLeft" size={16} />
             </button>
@@ -36,7 +39,7 @@ export function FinancePage() {
               onClick={() => setMonth((m) => shiftMonth(m, 1))}
               disabled={month >= thisMonth}
               aria-label="Next month"
-              className="flex size-8 cursor-pointer items-center justify-center rounded-lg border-none bg-transparent text-muted hover:bg-bubble hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+              className={MONTH_BUTTON}
             >
               <Icon name="chevronRight" size={16} />
             </button>

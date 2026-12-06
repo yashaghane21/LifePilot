@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -32,12 +33,15 @@ const components: Components = {
   td: ({ children }) => <td className="border border-line px-3 py-1.5">{children}</td>,
 }
 
-export function Markdown({ text }: { text: string }) {
+const plugins = [remarkGfm]
+
+// Memoised: while a reply streams, earlier messages keep their text and skip re-parsing.
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="flex flex-col gap-3 text-[15px] leading-7">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={plugins} components={components}>
         {text}
       </ReactMarkdown>
     </div>
   )
-}
+})

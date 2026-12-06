@@ -3,8 +3,9 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.core.types import DecimalStr
 from app.modules.finance.categories import Category
 
 Money = Annotated[Decimal, Field(gt=0, le=Decimal("9999999999.99"), max_digits=12, decimal_places=2)]
@@ -31,7 +32,7 @@ class ExpenseRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    amount: Decimal
+    amount: DecimalStr
     currency: str
     category: str
     merchant: str | None
@@ -40,31 +41,19 @@ class ExpenseRead(BaseModel):
     source: str
     created_at: dt.datetime
 
-    @field_serializer("amount")
-    def _money(self, value: Decimal) -> str:
-        return format(value, "f")
-
 
 class CurrencyTotal(BaseModel):
     """Totals are per currency: adding rupees to dollars would be a meaningless number."""
 
     currency: str
-    total: Decimal
+    total: DecimalStr
     count: int
-
-    @field_serializer("total")
-    def _money(self, value: Decimal) -> str:
-        return format(value, "f")
 
 
 class CategoryTotal(BaseModel):
     category: str
-    amount: Decimal
+    amount: DecimalStr
     count: int
-
-    @field_serializer("amount")
-    def _money(self, value: Decimal) -> str:
-        return format(value, "f")
 
 
 class SpendingSummary(BaseModel):
@@ -74,7 +63,7 @@ class SpendingSummary(BaseModel):
     start: dt.date
     end: dt.date
     currency: str
-    spent: Decimal
+    spent: DecimalStr
     count: int
     by_category: list[CategoryTotal]
     other_currencies: list[CurrencyTotal]
@@ -82,7 +71,3 @@ class SpendingSummary(BaseModel):
     transactions: list[ExpenseRead]
     transactions_total: int
     transactions_limit: int
-
-    @field_serializer("spent")
-    def _money(self, value: Decimal) -> str:
-        return format(value, "f")

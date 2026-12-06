@@ -1,8 +1,9 @@
-// Approving or rejecting an action the assistant proposed (Phase 3.5b).
+// Approving or rejecting an action the assistant proposed.
 import { apiFetch } from './http'
-import type { StoredMessage } from './types'
+import type { ApprovalStatus, StoredMessage } from './types'
 
-export type ActionStatus = 'pending' | 'approved' | 'rejected' | 'done' | 'failed'
+/** What the server stores; `expired` exists only in the web app. */
+export type ActionStatus = Exclude<ApprovalStatus, 'expired'>
 
 export interface ActionDecision {
   action: { id: string; tool: string; summary: string; status: ActionStatus; expires_at: string }

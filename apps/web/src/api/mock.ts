@@ -4,11 +4,6 @@ import type { DashboardSummary } from './types'
 export const mockDashboard: DashboardSummary = {
   date: '2026-11-14',
   week: {
-    spent: '3480.00',
-    top_categories: [
-      { category: 'Food', amount: '1850.00' },
-      { category: 'Transport', amount: '920.00' },
-    ],
     dsa_solved: 9,
     dsa_goal: 14,
     gym_sessions: 3,

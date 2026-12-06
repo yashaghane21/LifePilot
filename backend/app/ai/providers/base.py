@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Literal, Protocol
 
 Role = Literal["system", "user", "assistant", "tool"]
@@ -83,6 +84,37 @@ class StreamDone:
 
 
 StreamEvent = TextDelta | StreamDone
+
+
+# Costs are stored as NUMERIC(12, 8).
+COST_QUANTUM = Decimal("0.00000001")
+
+
+def cost_to_decimal(cost_usd: float | None) -> Decimal | None:
+    # Via str: Decimal(0.1) carries float noise, Decimal("0.1") does not. Quantised to the
+    # column's 8 decimal places so the API returns the same string before and after storage.
+    return None if cost_usd is None else Decimal(str(cost_usd)).quantize(COST_QUANTUM)
+
+
+@dataclass
+class UsageTotals:
+    """Usage added up over several model calls in one task (tool rounds, repair attempts)."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: float = 0.0
+    costs: list[float] = field(default_factory=list)
+
+    def add(self, result: ChatResult) -> None:
+        self.input_tokens += result.usage.input_tokens
+        self.output_tokens += result.usage.output_tokens
+        self.latency_ms += result.latency_ms
+        if result.usage.cost_usd is not None:
+            self.costs.append(result.usage.cost_usd)
+
+    @property
+    def cost_usd(self) -> float | None:
+        return sum(self.costs) if self.costs else None
 
 
 class LLMError(Exception):

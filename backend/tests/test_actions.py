@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import func, select, update
 
-from app.ai.chat.router import get_chat_provider
+from app.ai.providers.factory import provider_dependency
 from app.ai.providers.fake import FakeProvider
 from app.ai.tools.base import ToolContext
 from app.ai.tools.registry import execute_tool
@@ -33,7 +33,7 @@ pytestmark = pytest.mark.usefixtures("clean_db")
 @pytest.fixture
 def fake(app: FastAPI) -> Iterator[FakeProvider]:
     provider = FakeProvider()
-    app.dependency_overrides[get_chat_provider] = lambda: provider
+    app.dependency_overrides[provider_dependency] = lambda: provider
     yield provider
     app.dependency_overrides.clear()
 

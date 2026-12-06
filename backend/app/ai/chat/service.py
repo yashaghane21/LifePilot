@@ -15,18 +15,30 @@ import uuid
 from collections.abc import AsyncIterator, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.chat.context import MAX_HISTORY_MESSAGES, PastMessage, build_messages
 from app.ai.chat.schemas import ChatResponse
+from app.ai.errors import (
+    AssistantFailedError,
+    AssistantUnavailableError,
+    to_client_error,
+)
 from app.ai.prompts.system import PROMPT_VERSION
-from app.ai.providers.base import ChatMessage, ChatResult, LLMError, LLMProvider, StreamDone, TextDelta
+from app.ai.providers.base import (
+    ChatMessage,
+    ChatResult,
+    LLMError,
+    LLMProvider,
+    StreamDone,
+    TextDelta,
+    UsageTotals,
+    cost_to_decimal,
+)
 from app.ai.tools.base import Approval, ToolContext
 from app.ai.tools.registry import execute_tool, tool_label, tool_specs
-from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import request_id_var
 from app.db.session import SessionLocal
@@ -43,34 +55,6 @@ MAX_OUTPUT_TOKENS = 4096
 # Model calls that may request tools in one turn. Stops a confused model from looping forever
 # (and spending tokens) while allowing "look up, then answer" or "log two expenses".
 MAX_TOOL_ROUNDS = 4
-COST_QUANTUM = Decimal("0.00000001")  # matches messages.cost_usd NUMERIC(12, 8)
-
-
-class AssistantUnavailableError(AppError):
-    """Temporary: rate limited, timed out or provider down. The client may retry."""
-
-    status_code = 503
-    code = "assistant_unavailable"
-
-
-class AssistantFailedError(AppError):
-    """Not fixable by retrying (bad configuration, out of credit, unusable reply)."""
-
-    status_code = 502
-    code = "assistant_failed"
-
-
-def _to_money(cost_usd: float | None) -> Decimal | None:
-    # Via str: Decimal(0.1) carries float noise, Decimal("0.1") does not. Quantised to the
-    # column's 8 decimal places so the API returns the same string before and after storage.
-    return None if cost_usd is None else Decimal(str(cost_usd)).quantize(COST_QUANTUM)
-
-
-def to_client_error(exc: LLMError) -> AppError:
-    # The provider already logged the details; the client gets a generic message.
-    if exc.retryable:
-        return AssistantUnavailableError("The assistant is busy right now. Please try again.")
-    return AssistantFailedError("The assistant could not answer. Please try again later.")
 
 
 @dataclass(frozen=True)
@@ -105,7 +89,9 @@ async def prepare_turn(
         # Raises 404 for a missing conversation or someone else's, before any tokens are spent.
         conversation = await conversations.get_conversation(db, user_id, conversation_id)
         target_id, title = conversation.id, conversation.title
-        history = await conversations.list_messages(db, user_id, conversation_id, last=MAX_HISTORY_MESSAGES)
+        history = await conversations.list_messages(
+            db, user_id, conversation_id, last=MAX_HISTORY_MESSAGES, owner_checked=True
+        )
 
     # End the read transaction so its pooled connection is returned while we wait on the model.
     # An LLM call takes seconds; holding a connection that long would exhaust a small pool
@@ -158,25 +144,15 @@ class AgentState:
     trace: list[dict[str, Any]] = field(default_factory=list)
     # Sensitive actions proposed this turn; stored as pending actions together with the turn.
     approvals: list[Approval] = field(default_factory=list)
-    input_tokens: int = 0
-    output_tokens: int = 0
-    costs: list[float] = field(default_factory=list)
-    latency_ms: float = 0.0
+    usage: UsageTotals = field(default_factory=UsageTotals)
 
     def text(self) -> str:
         return "\n\n".join(t for t in ("".join(r).strip() for r in self.rounds) if t)
 
-    def add_usage(self, result: ChatResult) -> None:
-        self.input_tokens += result.usage.input_tokens
-        self.output_tokens += result.usage.output_tokens
-        self.latency_ms += result.latency_ms
-        if result.usage.cost_usd is not None:
-            self.costs.append(result.usage.cost_usd)
-
 
 async def run_agent(provider: LLMProvider, turn: PreparedTurn, state: AgentState) -> AsyncIterator[AgentEvent]:
     """Raises LLMError (provider) or AppError (empty reply, too many steps)."""
-    ctx = ToolContext(user_id=turn.user_id, today=turn.today, default_currency=get_settings().default_currency)
+    ctx = ToolContext.for_user(turn.user_id, turn.today)
     specs = tool_specs()
     messages = list(turn.messages)
     result: ChatResult | None = None
@@ -194,7 +170,7 @@ async def run_agent(provider: LLMProvider, turn: PreparedTurn, state: AgentState
                 result = event.result
         if result is None:
             raise AssistantUnavailableError("The reply ended unexpectedly. Please try again.")
-        state.add_usage(result)
+        state.usage.add(result)
         if not result.tool_calls:
             break
         if round_no > MAX_TOOL_ROUNDS:
@@ -229,10 +205,10 @@ async def run_agent(provider: LLMProvider, turn: PreparedTurn, state: AgentState
             content=content,
             model=result.model,
             prompt_version=PROMPT_VERSION,
-            input_tokens=state.input_tokens,
-            output_tokens=state.output_tokens,
-            cost_usd=_to_money(sum(state.costs)) if state.costs else None,
-            latency_ms=round(state.latency_ms),
+            input_tokens=state.usage.input_tokens,
+            output_tokens=state.usage.output_tokens,
+            cost_usd=cost_to_decimal(state.usage.cost_usd),
+            latency_ms=round(state.usage.latency_ms),
             finish_reason=result.finish_reason,
             tool_trace=state.trace or None,
         )

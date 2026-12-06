@@ -10,7 +10,6 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from app.ai.chat.router import get_chat_provider
 from app.ai.extraction.expenses import (
     CATEGORIES,
     EXPENSE_SCHEMA,
@@ -22,6 +21,7 @@ from app.ai.extraction.expenses import (
     parse_expense_reply,
 )
 from app.ai.providers.base import LLMUnavailableError
+from app.ai.providers.factory import provider_dependency
 from app.ai.providers.fake import FakeProvider
 from tests.test_auth import bearer, token_for
 from tests.test_chat import FailingProvider
@@ -170,7 +170,7 @@ class TestEndpoint:
     @pytest.fixture
     def fake(self, app: FastAPI) -> Iterator[FakeProvider]:
         provider = FakeProvider()
-        app.dependency_overrides[get_chat_provider] = lambda: provider
+        app.dependency_overrides[provider_dependency] = lambda: provider
         yield provider
         app.dependency_overrides.clear()
 
@@ -217,7 +217,7 @@ class TestEndpoint:
 
     async def test_provider_outage_is_a_503(self, client: httpx.AsyncClient, app: FastAPI) -> None:
         token = await token_for(client, "a@example.com")
-        app.dependency_overrides[get_chat_provider] = lambda: FailingProvider(LLMUnavailableError("down"))
+        app.dependency_overrides[provider_dependency] = lambda: FailingProvider(LLMUnavailableError("down"))
 
         response = await self.post(client, "250 lunch", token)
 

@@ -1,8 +1,12 @@
 """The one place that decides which LLM provider the app talks to."""
 
 from functools import cache
+from typing import Annotated
 
-from app.ai.providers.base import LLMAuthError, LLMProvider
+from fastapi import Depends
+
+from app.ai.errors import AssistantFailedError
+from app.ai.providers.base import LLMAuthError, LLMError, LLMProvider
 from app.ai.providers.fake import FakeProvider
 from app.ai.providers.openrouter import OpenRouterProvider
 from app.core.config import get_settings
@@ -23,6 +27,17 @@ def get_llm_provider() -> LLMProvider:
         max_retries=settings.llm_max_retries,
         app_url=settings.web_app_url,
     )
+
+
+def provider_dependency() -> LLMProvider:
+    """FastAPI dependency for every LLM-backed endpoint. Tests override it with a FakeProvider."""
+    try:
+        return get_llm_provider()
+    except LLMError as exc:  # e.g. OPENROUTER_API_KEY not set
+        raise AssistantFailedError("The assistant is not configured.") from exc
+
+
+LLMProviderDep = Annotated[LLMProvider, Depends(provider_dependency)]
 
 
 async def close_llm_provider() -> None:

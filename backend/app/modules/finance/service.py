@@ -5,12 +5,18 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.modules.finance.models import Expense
-from app.modules.finance.schemas import CategoryTotal, CurrencyTotal, ExpenseCreate, ExpenseRead, SpendingSummary
+from app.modules.finance.schemas import (
+    CategoryTotal,
+    CurrencyTotal,
+    ExpenseCreate,
+    ExpenseRead,
+    SpendingSummary,
+)
 
 MAX_RANGE = timedelta(days=366)
 SUMMARY_TRANSACTIONS = 100
@@ -126,7 +132,11 @@ async def spending_summary(
 
 async def delete_expense(db: AsyncSession, user_id: uuid.UUID, expense_id: uuid.UUID) -> Expense:
     """Delete one of the user's expenses and return what was deleted. Commits."""
-    expense = await get_expense(db, user_id, expense_id)  # 404 unless it exists and is theirs
-    await db.delete(expense)
+    # One round trip, owner-scoped: deletes nothing unless the expense exists and is theirs.
+    expense = await db.scalar(
+        delete(Expense).where(Expense.id == expense_id, Expense.user_id == user_id).returning(Expense)
+    )
+    if expense is None:
+        raise ExpenseNotFoundError()
     await db.commit()
     return expense

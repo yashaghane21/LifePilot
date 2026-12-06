@@ -4,7 +4,6 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import date
-from decimal import Decimal
 
 import httpx
 import pytest
@@ -12,7 +11,6 @@ from fastapi import FastAPI
 from sqlalchemy import func, select
 
 from app.ai.chat.context import PastMessage, build_messages
-from app.ai.chat.router import get_chat_provider
 from app.ai.chat.service import drain_background_saves, prepare_turn, stream_chat_turn
 from app.ai.prompts.system import PROMPT_VERSION
 from app.ai.providers.base import (
@@ -29,6 +27,7 @@ from app.ai.providers.base import (
     ToolSpec,
     Usage,
 )
+from app.ai.providers.factory import provider_dependency
 from app.ai.providers.fake import FakeProvider
 from app.db.session import SessionLocal, engine
 from app.modules.conversations.models import Conversation, Message
@@ -44,7 +43,7 @@ TODAY = date(2026, 11, 14)
 @pytest.fixture
 def fake(app: FastAPI) -> Iterator[FakeProvider]:
     provider = FakeProvider()
-    app.dependency_overrides[get_chat_provider] = lambda: provider
+    app.dependency_overrides[provider_dependency] = lambda: provider
     yield provider
     app.dependency_overrides.clear()
 
@@ -233,7 +232,7 @@ class TestFailures:
         self, client: httpx.AsyncClient, app: FastAPI, error: Exception, status: int, code: str
     ) -> None:
         token = await token_for(client, "a@example.com")
-        app.dependency_overrides[get_chat_provider] = lambda: FailingProvider(error)
+        app.dependency_overrides[provider_dependency] = lambda: FailingProvider(error)
 
         response = await send(client, token, "hello")
 
@@ -257,7 +256,7 @@ class TestFailures:
     async def test_db_connection_is_released_during_the_llm_call(self, client: httpx.AsyncClient, app: FastAPI) -> None:
         token = await token_for(client, "a@example.com")
         spy = PoolSpyProvider()
-        app.dependency_overrides[get_chat_provider] = lambda: spy
+        app.dependency_overrides[provider_dependency] = lambda: spy
         conversation_id = (await send(client, token, "first")).json()["conversation"]["id"]
 
         await send(client, token, "second", conversation_id)  # this turn reads history first
@@ -442,7 +441,7 @@ class TestStreaming:
 
     async def test_error_before_any_text_is_an_error_event(self, client: httpx.AsyncClient, app: FastAPI) -> None:
         token = await token_for(client, "a@example.com")
-        app.dependency_overrides[get_chat_provider] = lambda: FailingProvider(LLMRateLimitError("slow down"))
+        app.dependency_overrides[provider_dependency] = lambda: FailingProvider(LLMRateLimitError("slow down"))
 
         events = parse_sse((await stream(client, token, "hello")).text)
 
@@ -453,7 +452,7 @@ class TestStreaming:
 
     async def test_failure_mid_reply_stores_nothing(self, client: httpx.AsyncClient, app: FastAPI) -> None:
         token = await token_for(client, "a@example.com")
-        app.dependency_overrides[get_chat_provider] = MidStreamFailure
+        app.dependency_overrides[provider_dependency] = MidStreamFailure
 
         events = parse_sse((await stream(client, token, "hello")).text)
 
@@ -472,7 +471,7 @@ class TestStreaming:
     async def test_no_db_connection_is_held_while_streaming(self, client: httpx.AsyncClient, app: FastAPI) -> None:
         token = await token_for(client, "a@example.com")
         spy = PoolSpyStreamProvider()
-        app.dependency_overrides[get_chat_provider] = lambda: spy
+        app.dependency_overrides[provider_dependency] = lambda: spy
         conversation_id = parse_sse((await stream(client, token, "first")).text)[0][1]["conversation_id"]
 
         await stream(client, token, "second", conversation_id)

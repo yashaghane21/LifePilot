@@ -2,9 +2,10 @@
 // done in UTC and a date can never shift by a day.
 import type { IsoDate } from '../api/types'
 
-const DAY_MS = 86_400_000
+export const DAY_MS = 86_400_000
 
-function toUtc(date: IsoDate): Date {
+/** A calendar date as midnight UTC, so formatting in UTC never shifts it by a day. */
+export function toUtc(date: IsoDate): Date {
   return new Date(`${date}T00:00:00Z`)
 }
 

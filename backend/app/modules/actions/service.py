@@ -42,7 +42,6 @@ class ActionAlreadyDecidedError(AppError):
 
     def __init__(self, status: str) -> None:
         super().__init__(f"This action was already {status}.")
-        self.status = status
 
 
 async def create_pending_action(
@@ -67,8 +66,8 @@ async def create_pending_action(
         summary=summary,
         expires_at=now + APPROVAL_TTL,
     )
+    # No flush: the caller's commit inserts every pending action of a turn in one batch.
     db.add(action)
-    await db.flush()
     return action
 
 
@@ -114,5 +113,4 @@ async def decide(
 async def finish(db: AsyncSession, action: PendingAction, *, ok: bool, result: dict[str, Any]) -> PendingAction:
     action.status = "done" if ok else "failed"
     action.result = result
-    await db.flush()
     return action

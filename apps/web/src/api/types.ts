@@ -44,11 +44,6 @@ export interface ApiErrorBody {
 export type Domain = 'finance' | 'personal' | 'study' | 'fitness'
 export type EntrySource = 'chat' | 'manual' | 'import'
 
-export interface CategoryAmount {
-  category: string
-  amount: Money
-}
-
 export interface Budget {
   category: string
   spent: Money
@@ -74,8 +69,6 @@ export interface Task {
 export interface DashboardSummary {
   date: IsoDate
   week: {
-    spent: Money
-    top_categories: CategoryAmount[]
     dsa_solved: number
     dsa_goal: number
     gym_sessions: number
@@ -169,8 +162,11 @@ export interface ToolTraceEntry {
   action_id?: string
   summary?: string
   confirm_label?: string
-  status?: 'pending' | 'approved' | 'rejected' | 'done' | 'failed' | 'expired'
+  status?: ApprovalStatus
 }
+
+/** `expired` is shown by the web app when the server refuses an approval as too old. */
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'done' | 'failed' | 'expired'
 
 /** GET /api/v1/conversations/{id} */
 export interface ConversationDetail extends ConversationSummary {

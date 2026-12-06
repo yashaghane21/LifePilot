@@ -5,6 +5,7 @@ import json
 import logging
 import time
 import uuid
+from functools import cache
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -12,25 +13,22 @@ from pydantic import BaseModel, ValidationError
 from app.ai.providers.base import ToolCall, ToolSpec
 from app.ai.tools.base import Approval, Tool, ToolContext, ToolOutcome
 from app.ai.tools.finance import DELETE_EXPENSE, FIND_EXPENSES, LOG_EXPENSE
-from app.core.errors import AppError
+from app.core.errors import AppError, describe_validation_errors
 
 logger = logging.getLogger(__name__)
 
 TOOLS: dict[str, Tool] = {tool.name: tool for tool in (LOG_EXPENSE, FIND_EXPENSES, DELETE_EXPENSE)}
 
 
-def tool_specs() -> list[ToolSpec]:
-    return [tool.spec() for tool in TOOLS.values()]
+@cache
+def tool_specs() -> tuple[ToolSpec, ...]:
+    # The tool set never changes at runtime: build the schemas once, not on every turn.
+    return tuple(tool.spec() for tool in TOOLS.values())
 
 
 def tool_label(name: str) -> str:
     tool = TOOLS.get(name)
     return tool.label if tool else name
-
-
-def _problems(exc: ValidationError) -> str:
-    # Field paths and messages only, never the submitted values.
-    return "; ".join(f"{'.'.join(str(p) for p in err['loc']) or 'arguments'}: {err['msg']}" for err in exc.errors()[:5])
 
 
 async def execute_tool(call: ToolCall, ctx: ToolContext) -> ToolOutcome:
@@ -55,7 +53,7 @@ async def _execute(call: ToolCall, ctx: ToolContext) -> ToolOutcome:
     try:
         args = tool.args_model.model_validate(raw)
     except ValidationError as exc:
-        return ToolOutcome.failed(tool.label, f"Invalid arguments: {_problems(exc)}")
+        return ToolOutcome.failed(tool.label, f"Invalid arguments: {describe_validation_errors(exc, 'arguments')}")
 
     if tool.sensitive:
         # Never run here. Describe the action, freeze its arguments, and wait for the user.
@@ -67,7 +65,7 @@ async def _run(tool: Tool, args: BaseModel, ctx: ToolContext) -> ToolOutcome:
     try:
         return await tool.run(args, ctx)
     except ValidationError as exc:  # a business model (e.g. ExpenseCreate) rejected the values
-        return ToolOutcome.failed(tool.label, f"Invalid values: {_problems(exc)}")
+        return ToolOutcome.failed(tool.label, f"Invalid values: {describe_validation_errors(exc)}")
     except AppError as exc:  # a business rule, e.g. "date is in the future"
         return ToolOutcome.failed(tool.label, exc.message)
 
@@ -84,7 +82,6 @@ async def _propose(tool: Tool, args: BaseModel, ctx: ToolContext) -> ToolOutcome
         arguments=args.model_dump(mode="json"),
         summary=request.summary,
         confirm_label=request.confirm_label,
-        fields=request.fields,
     )
     return ToolOutcome(
         ok=True,
@@ -111,7 +108,7 @@ async def run_approved(tool_name: str, arguments: dict[str, Any], ctx: ToolConte
         try:
             args = tool.args_model.model_validate(arguments)  # re-validated: stored data is not trusted blindly
         except ValidationError as exc:
-            outcome = ToolOutcome.failed(tool.label, f"Invalid arguments: {_problems(exc)}")
+            outcome = ToolOutcome.failed(tool.label, f"Invalid arguments: {describe_validation_errors(exc, 'arguments')}")
         else:
             outcome = await _run(tool, args, ctx)
     logger.info(

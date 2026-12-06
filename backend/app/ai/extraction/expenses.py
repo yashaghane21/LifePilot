@@ -12,15 +12,25 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 from app.ai.prompts.extraction import EXPENSE_PROMPT_VERSION, expense_extraction_prompt
-from app.ai.providers.base import ChatMessage, LLMProvider, ResponseSchema
+from app.ai.providers.base import ChatMessage, LLMProvider, ResponseSchema, UsageTotals
+from app.core.errors import describe_validation_errors
 from app.modules.finance.categories import CATEGORIES, Category
+from app.modules.finance.service import OLDEST_ALLOWED
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +39,6 @@ MAX_EXPENSES = 20
 MAX_REPAIRS = 1
 # Room for hidden reasoning tokens plus a JSON list; a cut-off reply is invalid JSON anyway.
 MAX_OUTPUT_TOKENS = 2048
-OLDEST_ALLOWED = timedelta(days=5 * 365)
 
 # The contract given to the model. Written by hand rather than generated from the Pydantic
 # model: strict structured output needs every property listed in `required` (nullable via
@@ -158,10 +167,7 @@ def parse_expense_reply(content: str | None, *, today: date) -> list[ExtractedEx
         return ExpensePayload.model_validate(data, context={"today": today}).expenses
     except ValidationError as exc:
         # Field paths and messages only, never the input values.
-        problems = "; ".join(
-            f"{'.'.join(str(part) for part in err['loc']) or 'reply'}: {err['msg']}" for err in exc.errors()[:5]
-        )
-        raise InvalidModelOutput(problems) from exc
+        raise InvalidModelOutput(describe_validation_errors(exc, root="reply")) from exc
 
 
 @dataclass(frozen=True)
@@ -191,9 +197,7 @@ async def extract_expenses(
         ChatMessage(role="system", content=expense_extraction_prompt(today)),
         ChatMessage(role="user", content=text),
     ]
-    input_tokens = output_tokens = 0
-    costs: list[float] = []
-    latency_ms = 0.0
+    usage = UsageTotals()
     used_model = model or provider.default_model
 
     for attempt in range(1, MAX_REPAIRS + 2):
@@ -201,11 +205,7 @@ async def extract_expenses(
             messages, model=model, response_schema=EXPENSE_SCHEMA, max_output_tokens=MAX_OUTPUT_TOKENS
         )
         used_model = result.model
-        input_tokens += result.usage.input_tokens
-        output_tokens += result.usage.output_tokens
-        latency_ms += result.latency_ms
-        if result.usage.cost_usd is not None:
-            costs.append(result.usage.cost_usd)
+        usage.add(result)
         try:
             expenses = parse_expense_reply(result.content, today=today)
         except InvalidModelOutput as exc:
@@ -229,10 +229,10 @@ async def extract_expenses(
             model=used_model,
             prompt_version=EXPENSE_PROMPT_VERSION,
             attempts=attempt,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cost_usd=sum(costs) if costs else None,
-            latency_ms=latency_ms,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cost_usd=usage.cost_usd,
+            latency_ms=usage.latency_ms,
         )
 
     raise ExtractionFailedError(f"model output still invalid after {MAX_REPAIRS} repair attempt(s)")

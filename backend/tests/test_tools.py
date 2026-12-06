@@ -13,11 +13,11 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import func, select
 
-from app.ai.chat.router import get_chat_provider
 from app.ai.providers.base import ToolCall
+from app.ai.providers.factory import provider_dependency
 from app.ai.providers.fake import FakeProvider
 from app.ai.tools.base import ToolContext
-from app.ai.tools.registry import execute_tool, tool_specs
+from app.ai.tools.registry import TOOLS, execute_tool, tool_specs
 from app.db.session import SessionLocal
 from app.modules.conversations.models import Message
 from app.modules.finance import service
@@ -205,7 +205,7 @@ class TestAgentLoop:
     @pytest.fixture
     def fake(self, app: FastAPI) -> Iterator[FakeProvider]:
         provider = FakeProvider()
-        app.dependency_overrides[get_chat_provider] = lambda: provider
+        app.dependency_overrides[provider_dependency] = lambda: provider
         yield provider
         app.dependency_overrides.clear()
 
@@ -231,7 +231,7 @@ class TestAgentLoop:
         # The reply is stored with the tool trace, so the cards survive a reload.
         done = events[-1][1]
         assert done["assistant_message"]["tool_trace"][0]["title"] == "Saved and verified"
-        assert {s.name for s in fake.calls[0].tools} == {"log_expense", "find_expenses"}
+        assert {s.name for s in fake.calls[0].tools} == set(TOOLS)  # every registered tool is offered
 
     async def test_invalid_arguments_are_fed_back_and_nothing_is_saved(
         self, client: httpx.AsyncClient, fake: FakeProvider

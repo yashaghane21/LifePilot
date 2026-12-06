@@ -98,12 +98,11 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return (await response.json()) as T
 }
 
-/** For streaming endpoints: the same auth and error handling, but the body is left unread. */
-export function apiStream(path: string, init: RequestInit = {}): Promise<Response> {
-  return authorizedFetch(path, init)
-}
-
-async function authorizedFetch(path: string, init: RequestInit): Promise<Response> {
+/**
+ * The raw response, with apiFetch's auth and error handling but the body left unread
+ * (streaming endpoints read it themselves).
+ */
+export async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const send = (token: string | null) =>
     fetch(`${API_BASE}${path}`, {
       ...init,

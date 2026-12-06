@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,10 +71,19 @@ async def get_conversation(db: AsyncSession, user_id: uuid.UUID, conversation_id
 
 
 async def list_messages(
-    db: AsyncSession, user_id: uuid.UUID, conversation_id: uuid.UUID, *, last: int | None = None
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    *,
+    last: int | None = None,
+    owner_checked: bool = False,
 ) -> list[Message]:
-    """Messages in chronological order; with `last`, only the most recent `last` of them."""
-    await get_conversation(db, user_id, conversation_id)  # ownership check, raises 404
+    """Messages in chronological order; with `last`, only the most recent `last` of them.
+
+    Pass `owner_checked=True` only right after get_conversation() for the same user and id.
+    """
+    if not owner_checked:
+        await get_conversation(db, user_id, conversation_id)  # ownership check, raises 404
     query = select(Message).where(Message.conversation_id == conversation_id, Message.user_id == user_id)
     if last is None:
         rows = await db.scalars(query.order_by(Message.created_at, Message.id))
@@ -148,10 +157,17 @@ async def append_assistant_message(
 ) -> Message:
     """Add an assistant message written by the app itself (no model), e.g. the outcome of an
     approved action. Does not commit."""
-    conversation = await get_conversation(db, user_id, conversation_id)
-    conversation.updated_at = func.now()
+    # Ownership check and "move to the top of the list" in one statement.
+    bumped = await db.scalar(
+        update(Conversation)
+        .where(Conversation.id == conversation_id, Conversation.user_id == user_id)
+        .values(updated_at=func.now())
+        .returning(Conversation.id)
+    )
+    if bumped is None:
+        raise ConversationNotFoundError()
     message = Message(
-        conversation_id=conversation.id,
+        conversation_id=conversation_id,
         user_id=user_id,
         role="assistant",
         content=content,
@@ -174,7 +190,6 @@ async def set_action_status(
     message.tool_trace = [
         {**entry, "status": status} if entry.get("action_id") == action_id else entry for entry in message.tool_trace
     ]
-    await db.flush()
 
 
 async def delete_conversation(db: AsyncSession, user_id: uuid.UUID, conversation_id: uuid.UUID) -> None:
