@@ -70,6 +70,7 @@ async def approve(client: httpx.AsyncClient, token: str, action_id: str) -> http
     return await client.post(f"/api/v1/actions/{action_id}/approve", headers=bearer(token))
 
 
+@pytest.mark.usefixtures("agent_engine")
 class TestProposal:
     async def test_sensitive_tool_never_runs_from_the_model(self, client: httpx.AsyncClient) -> None:
         uid = await user_id(client, "a@example.com")

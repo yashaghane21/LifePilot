@@ -13,32 +13,34 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Coroutine
-from dataclasses import dataclass, field
+from contextlib import aclosing
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.chat.agent import (
+    AgentDelta,
+    AgentFinished,
+    AgentInput,
+    AgentState,
+    AgentToolResult,
+    AgentToolStart,
+    run_agent,
+)
 from app.ai.chat.context import MAX_HISTORY_MESSAGES, PastMessage, build_messages
 from app.ai.chat.schemas import ChatResponse
 from app.ai.errors import (
-    AssistantFailedError,
-    AssistantUnavailableError,
     to_client_error,
 )
 from app.ai.prompts.system import PROMPT_VERSION
 from app.ai.providers.base import (
     ChatMessage,
-    ChatResult,
     LLMError,
     LLMProvider,
-    StreamDone,
-    TextDelta,
-    UsageTotals,
-    cost_to_decimal,
 )
-from app.ai.tools.base import Approval, ToolContext
-from app.ai.tools.registry import execute_tool, tool_label, tool_specs
+from app.ai.tools.base import Approval
 from app.core.errors import AppError
 from app.core.logging import request_id_var
 from app.db.session import SessionLocal
@@ -49,12 +51,6 @@ from app.modules.conversations.schemas import ConversationRead, MessageRead
 
 logger = logging.getLogger(__name__)
 
-# Cap on reply length (and therefore on the cost of one reply). Reasoning models spend part of
-# this budget on hidden "thinking" tokens, so it is set well above a typical visible answer.
-MAX_OUTPUT_TOKENS = 4096
-# Model calls that may request tools in one turn. Stops a confused model from looping forever
-# (and spending tokens) while allowing "look up, then answer" or "log two expenses".
-MAX_TOOL_ROUNDS = 4
 
 
 @dataclass(frozen=True)
@@ -77,6 +73,9 @@ class PreparedTurn:
     title: str
     messages: list[ChatMessage]
     today: date
+
+    def agent_input(self) -> AgentInput:
+        return AgentInput(user_id=self.user_id, today=self.today, messages=self.messages)
 
 
 async def prepare_turn(
@@ -104,115 +103,6 @@ async def prepare_turn(
         today=today,
     )
     return PreparedTurn(user_id, text, conversation_id, target_id, title, messages, today)
-
-
-# ------------------------------------------------------------------ agent loop
-
-
-@dataclass(frozen=True)
-class AgentDelta:
-    text: str
-
-
-@dataclass(frozen=True)
-class AgentToolStart:
-    call_id: str
-    tool: str
-    label: str
-
-
-@dataclass(frozen=True)
-class AgentToolResult:
-    call_id: str
-    entry: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class AgentFinished:
-    reply: conversations.AssistantReply
-
-
-AgentEvent = AgentDelta | AgentToolStart | AgentToolResult | AgentFinished
-
-
-@dataclass
-class AgentState:
-    """What the loop has produced so far. Kept outside the loop so an interrupted turn
-    (Stop, provider error) can still store the text shown and the actions already taken."""
-
-    rounds: list[list[str]] = field(default_factory=list)
-    trace: list[dict[str, Any]] = field(default_factory=list)
-    # Sensitive actions proposed this turn; stored as pending actions together with the turn.
-    approvals: list[Approval] = field(default_factory=list)
-    usage: UsageTotals = field(default_factory=UsageTotals)
-
-    def text(self) -> str:
-        return "\n\n".join(t for t in ("".join(r).strip() for r in self.rounds) if t)
-
-
-async def run_agent(provider: LLMProvider, turn: PreparedTurn, state: AgentState) -> AsyncIterator[AgentEvent]:
-    """Raises LLMError (provider) or AppError (empty reply, too many steps)."""
-    ctx = ToolContext.for_user(turn.user_id, turn.today)
-    specs = tool_specs()
-    messages = list(turn.messages)
-    result: ChatResult | None = None
-
-    for round_no in range(1, MAX_TOOL_ROUNDS + 2):
-        state.rounds.append([])
-        result = None
-        async for event in provider.stream(messages, tools=specs, max_output_tokens=MAX_OUTPUT_TOKENS):
-            if isinstance(event, TextDelta):
-                if not state.rounds[-1] and state.text():
-                    yield AgentDelta("\n\n")  # separate this round's text from the previous round's
-                state.rounds[-1].append(event.text)
-                yield AgentDelta(event.text)
-            elif isinstance(event, StreamDone):
-                result = event.result
-        if result is None:
-            raise AssistantUnavailableError("The reply ended unexpectedly. Please try again.")
-        state.usage.add(result)
-        if not result.tool_calls:
-            break
-        if round_no > MAX_TOOL_ROUNDS:
-            raise AssistantFailedError("The assistant needed too many steps. Please try a simpler request.")
-
-        # The model's request goes into the history, followed by one result per call, so the
-        # next call sees exactly what it asked for and what happened.
-        messages.append(
-            ChatMessage(role="assistant", content="".join(state.rounds[-1]) or None, tool_calls=result.tool_calls)
-        )
-        for call in result.tool_calls:
-            yield AgentToolStart(call.id, call.name, tool_label(call.name))
-            outcome = await execute_tool(call, ctx)
-            entry = outcome.trace_entry(call.name)
-            state.trace.append(entry)
-            if outcome.approval:
-                state.approvals.append(outcome.approval)
-            yield AgentToolResult(call.id, entry)
-            messages.append(ChatMessage(role="tool", content=json.dumps(outcome.data), tool_call_id=call.id))
-
-    assert result is not None
-    content = state.text()
-    if not content:
-        if not state.trace:
-            # e.g. a reasoning model that used its whole token budget on thinking. Storing an empty
-            # reply would also poison the history sent on later turns.
-            logger.warning("chat_empty_reply", extra={"model": result.model, "finish_reason": result.finish_reason})
-            raise AssistantFailedError("The assistant returned an empty reply. Please try again.")
-        content = "Done. The details are shown above."
-    yield AgentFinished(
-        conversations.AssistantReply(
-            content=content,
-            model=result.model,
-            prompt_version=PROMPT_VERSION,
-            input_tokens=state.usage.input_tokens,
-            output_tokens=state.usage.output_tokens,
-            cost_usd=cost_to_decimal(state.usage.cost_usd),
-            latency_ms=round(state.usage.latency_ms),
-            finish_reason=result.finish_reason,
-            tool_trace=state.trace or None,
-        )
-    )
 
 
 # --------------------------------------------------------------------- storage
@@ -263,10 +153,12 @@ async def _store_in_new_session(
         return await _store(db, turn, reply, approvals)
 
 
-async def _save_interrupted(turn: PreparedTurn, state: AgentState, model: str, finish_reason: str) -> None:
+async def _save_interrupted(
+    turn: PreparedTurn, state: AgentState, model: str, finish_reason: str, *, shown_text: str
+) -> None:
     """Keep an interrupted turn when it already did or showed something: the text the user saw,
     and above all any actions that were carried out (an expense logged must not vanish)."""
-    content = state.text() or "The reply was interrupted. Completed actions are shown above."
+    content = shown_text.strip() or "The reply was interrupted. Completed actions are shown above."
     reply = conversations.AssistantReply(
         content=content,
         model=model,
@@ -293,12 +185,13 @@ async def run_chat_turn(db: AsyncSession, provider: LLMProvider, turn: PreparedT
     state = AgentState()
     reply: conversations.AssistantReply | None = None
     try:
-        async for event in run_agent(provider, turn, state):
-            if isinstance(event, AgentFinished):
-                reply = event.reply
+        async with aclosing(run_agent(provider, turn.agent_input(), state)) as events:
+            async for event in events:
+                if isinstance(event, AgentFinished):
+                    reply = event.reply
     except (LLMError, AppError) as exc:
         if state.trace:
-            await _save_interrupted(turn, state, provider.default_model, "error")
+            await _save_interrupted(turn, state, provider.default_model, "error", shown_text=state.text())
         if isinstance(exc, LLMError):
             raise to_client_error(exc) from exc
         raise
@@ -346,27 +239,38 @@ async def stream_chat_turn(provider: LLMProvider, turn: PreparedTurn) -> AsyncIt
 
     state = AgentState()
     reply: conversations.AssistantReply | None = None
+    # The text actually handed to the client. An engine may produce ahead of what was sent
+    # (LangGraph runs steps as background tasks), and an interrupted turn keeps only what was shown.
+    shown: list[str] = []
     try:
-        async for event in run_agent(provider, turn, state):
-            if isinstance(event, AgentDelta):
-                yield sse("delta", {"text": event.text})
-            elif isinstance(event, AgentToolStart):
-                yield sse("tool_start", {"call_id": event.call_id, "tool": event.tool, "label": event.label})
-            elif isinstance(event, AgentToolResult):
-                yield sse("tool_result", {"call_id": event.call_id, **event.entry})
-            else:
-                reply = event.reply
+        # aclosing: when the client goes away, the engine and the provider stream are closed at
+        # once (no more tokens generated or paid for), not whenever garbage collection runs.
+        async with aclosing(run_agent(provider, turn.agent_input(), state)) as events:
+            async for event in events:
+                if isinstance(event, AgentDelta):
+                    shown.append(event.text)
+                    yield sse("delta", {"text": event.text})
+                elif isinstance(event, AgentToolStart):
+                    yield sse("tool_start", {"call_id": event.call_id, "tool": event.tool, "label": event.label})
+                elif isinstance(event, AgentToolResult):
+                    yield sse("tool_result", {"call_id": event.call_id, **event.entry})
+                else:
+                    reply = event.reply
     except (LLMError, AppError) as exc:
         if state.trace:
-            _run_in_background(_save_interrupted(turn, state, provider.default_model, "error"))
+            _run_in_background(
+                _save_interrupted(turn, state, provider.default_model, "error", shown_text="".join(shown))
+            )
         yield _sse_error(to_client_error(exc) if isinstance(exc, LLMError) else exc)
         return
     except (asyncio.CancelledError, GeneratorExit):
         # Client disconnected. No awaiting here: the request is being torn down, so the save
         # runs as its own task. (CancelledError comes from the server cancelling the request;
         # GeneratorExit from the generator being closed.)
-        if state.text() or state.trace:
-            _run_in_background(_save_interrupted(turn, state, provider.default_model, "cancelled"))
+        if "".join(shown).strip() or state.trace:
+            _run_in_background(
+                _save_interrupted(turn, state, provider.default_model, "cancelled", shown_text="".join(shown))
+            )
         raise
 
     assert reply is not None

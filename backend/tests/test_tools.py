@@ -201,6 +201,7 @@ class TestTools:
         assert set(outcome.data["expenses"][0]) == {"id", "date", "amount", "currency", "category", "merchant", "description"}
 
 
+@pytest.mark.usefixtures("agent_engine")
 class TestAgentLoop:
     @pytest.fixture
     def fake(self, app: FastAPI) -> Iterator[FakeProvider]:

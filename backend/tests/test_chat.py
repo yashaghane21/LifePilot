@@ -1,5 +1,6 @@
 """Chat and conversations: the full turn, user isolation, failure handling, context and privacy."""
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Iterator, Sequence
@@ -62,6 +63,7 @@ async def count(model: type[Conversation] | type[Message]) -> int:
         return await db.scalar(select(func.count()).select_from(model)) or 0
 
 
+@pytest.mark.usefixtures("agent_engine")
 class TestChatTurn:
     async def test_new_conversation_stores_both_messages(self, client: httpx.AsyncClient, fake: FakeProvider) -> None:
         token = await token_for(client, "a@example.com")
@@ -216,6 +218,7 @@ class TestValidation:
         assert fake.calls == []
 
 
+@pytest.mark.usefixtures("agent_engine")
 class TestFailures:
     """A failed model call must leave nothing behind: no half-saved turn, no empty conversation."""
 
@@ -396,6 +399,7 @@ class PoolSpyStreamProvider(FakeProvider):
         yield StreamDone(ChatResult("ok", (), "stop", Usage(1, 1, None), "fake-model", 1.0))
 
 
+@pytest.mark.usefixtures("agent_engine")
 class TestStreaming:
     async def test_new_conversation_streams_then_stores(self, client: httpx.AsyncClient, fake: FakeProvider) -> None:
         token = await token_for(client, "a@example.com")
@@ -479,16 +483,19 @@ class TestStreaming:
         assert spy.checked_out == [0, 0]
 
 
+@pytest.mark.usefixtures("agent_engine")
 class TestStop:
     """Closing the stream mid-reply (Stop button, closed tab) keeps the text already shown."""
 
-    async def start_stream(self, client: httpx.AsyncClient, fake: FakeProvider) -> AsyncIterator[str]:
+    async def start_stream(
+        self, client: httpx.AsyncClient, fake: FakeProvider, provider: FakeProvider | None = None
+    ) -> AsyncIterator[str]:
         await register(client, email="a@example.com")
         async with SessionLocal() as db:
             user_id = (await db.scalars(select(User.id).where(User.email == "a@example.com"))).one()
             turn = await prepare_turn(db, user_id=user_id, conversation_id=None, text="Tell me a story", today=TODAY)
         fake.reply("Once upon a time there was a cat")
-        return stream_chat_turn(fake, turn)
+        return stream_chat_turn(provider or fake, turn)
 
     async def test_stopped_reply_is_saved_as_cancelled(self, client: httpx.AsyncClient, fake: FakeProvider) -> None:
         events = await self.start_stream(client, fake)
@@ -513,3 +520,36 @@ class TestStop:
         await drain_background_saves()
 
         assert (await count(Conversation), await count(Message)) == (0, 0)
+
+    async def test_stop_closes_the_model_stream(self, client: httpx.AsyncClient, fake: FakeProvider) -> None:
+        slow = SlowProvider(words=200)
+        events = await self.start_stream(client, fake, provider=slow)
+        [await anext(events) for _ in range(3)]  # start + two words
+
+        await events.aclose()
+
+        # Checked before anything else can run: the model stream is closed by the time aclose()
+        # returns, not later by garbage collection, so no tokens are generated (or paid for) after Stop.
+        assert slow.closed
+        assert slow.produced < 20
+        await drain_background_saves()
+
+
+class SlowProvider(FakeProvider):
+    """Streams many words with a pause between each, and records how far it got."""
+
+    def __init__(self, words: int) -> None:
+        super().__init__()
+        self.words = words
+        self.produced = 0
+        self.closed = False
+
+    async def stream(self, messages: Sequence[ChatMessage], **kwargs: object) -> AsyncIterator[StreamEvent]:  # type: ignore[override]
+        try:
+            for i in range(self.words):
+                await asyncio.sleep(0.01)
+                self.produced += 1
+                yield TextDelta(f"word{i} ")
+            yield StreamDone(ChatResult("done", (), "stop", Usage(1, 1, None), "fake-model", 1.0))
+        finally:
+            self.closed = True

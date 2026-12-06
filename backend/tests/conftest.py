@@ -83,3 +83,10 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     # https: the refresh cookie is Secure, and a cookie jar never sends Secure cookies over http.
     async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
         yield client
+
+
+@pytest.fixture(params=["handbuilt", "langgraph"])
+def agent_engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Run a test once per agent engine: both must behave identically (Phase 3.6)."""
+    monkeypatch.setattr(get_settings(), "agent_engine", request.param)
+    return request.param

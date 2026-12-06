@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     # Becomes a per-user setting once user preferences exist.
     default_currency: str = Field(default="INR", pattern=r"^[A-Z]{3}$")
 
+    # Which agent engine runs chat turns: the hand-built loop or the LangGraph graph (Phase 3.6).
+    # Both produce the same events and pass the same tests.
+    agent_engine: Literal["handbuilt", "langgraph"] = "handbuilt"
+
     # Where the browser is sent after Google sign-in (the web app's origin, no trailing slash).
     web_app_url: str = "http://localhost:5173"
 
